@@ -1613,7 +1613,9 @@ const opComplexity = (
       }
       return one;
     }
-    case "ed25519Sign": {
+    case "ed25519Sign":
+    case "hybridSign":
+    case "hybridVerify": {
       const dataArg = args.find((a) => a.key === "data");
       if (dataArg) {
         return analyzeValue(dataArg.value, state, registry, fns, analyzing)

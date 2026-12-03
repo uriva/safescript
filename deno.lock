@@ -10,6 +10,10 @@
     "jsr:@std/internal@^1.0.12": "1.0.12",
     "jsr:@std/internal@^1.0.14": "1.0.14",
     "jsr:@std/path@^1.1.6": "1.1.6",
+    "npm:@noble/curves@^2.4.0": "2.4.0",
+    "npm:@noble/hashes@^2.4.0": "2.4.0",
+    "npm:@noble/post-quantum@0.7.1": "0.7.1",
+    "npm:@noble/post-quantum@~0.7.1": "0.7.1",
     "npm:@trpc/client@^11.18.0": "11.18.0_@trpc+server@11.18.0_typescript@7.0.2",
     "npm:@trpc/server@^11.18.0": "11.18.0_typescript@7.0.2",
     "npm:event-source-polyfill@^1.0.31": "1.0.31",
@@ -63,6 +67,26 @@
     }
   },
   "npm": {
+    "@noble/ciphers@2.4.0": {
+      "integrity": "sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw=="
+    },
+    "@noble/curves@2.4.0": {
+      "integrity": "sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==",
+      "dependencies": [
+        "@noble/hashes"
+      ]
+    },
+    "@noble/hashes@2.4.0": {
+      "integrity": "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="
+    },
+    "@noble/post-quantum@0.7.1": {
+      "integrity": "sha512-+P9981IiAnVh+rmcubozzVwrEy3XsN/tMhTnvsjV9VDaYpOnNCqWqKo2FLWxbu92YHfjGIlE5XnW175UK+ln+Q==",
+      "dependencies": [
+        "@noble/ciphers",
+        "@noble/curves",
+        "@noble/hashes"
+      ]
+    },
     "@trpc/client@11.18.0_@trpc+server@11.18.0_typescript@7.0.2": {
       "integrity": "sha512-wOqeg3Fvl25V1ZisQhUD3K8G60ZJDlSGJNSyeXrLH24xAo5w6GSR2Kzb1cSNY9Y+IQ2YZvYGZstBU+V/ulo/ow==",
       "dependencies": [
@@ -321,10 +345,16 @@
   "workspace": {
     "dependencies": [
       "jsr:@std/assert@^1.0.14",
+      "npm:@noble/curves@^2.4.0",
+      "npm:@noble/hashes@^2.4.0",
+      "npm:@noble/post-quantum@~0.7.1",
       "npm:zod@^3.25.42"
     ],
     "packageJson": {
       "dependencies": [
+        "npm:@noble/curves@^2.4.0",
+        "npm:@noble/hashes@^2.4.0",
+        "npm:@noble/post-quantum@~0.7.1",
         "npm:zod@^3.25.42"
       ]
     }

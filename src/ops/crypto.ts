@@ -1,5 +1,29 @@
 import { z } from "zod/v4";
+import {
+  combineSigners,
+  ecSigner,
+  expandSeedXof,
+  ml_kem768_x25519,
+} from "@noble/post-quantum/hybrid.js";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { shake256 } from "@noble/hashes/sha3.js";
 import { op } from "../op.ts";
+
+const HYBRID_KEM_DEFAULT_INFO = "safescript-hybrid-kem-x25519-mlkem768-v1";
+
+const hybridSigner = combineSigners(
+  32,
+  expandSeedXof(shake256),
+  ml_dsa65,
+  ecSigner(ed25519),
+);
+
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
+  bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
 
 const base64urlEncodeBytes = (bytes: Uint8Array): string => {
   const chunkSize = 8192;
@@ -302,4 +326,210 @@ export const x25519DeriveKey = op({
     );
     return { derivedKey: base64urlEncodeBytes(raw) };
   },
+});
+
+const deriveHybridAesKey = async (
+  sharedSecret: Uint8Array,
+  salt?: string,
+  info?: string,
+): Promise<string> => {
+  const saltBytes = salt !== undefined && salt.length > 0
+    ? base64urlDecodeBytes(salt)
+    : new Uint8Array(0);
+  const infoBytes = new TextEncoder().encode(
+    info !== undefined && info.length > 0 ? info : HYBRID_KEM_DEFAULT_INFO,
+  );
+  const hkdfKey = await crypto.subtle.importKey(
+    "raw",
+    toArrayBuffer(sharedSecret),
+    "HKDF",
+    false,
+    ["deriveKey"],
+  );
+  const derivedCryptoKey = await crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: toArrayBuffer(saltBytes),
+      info: toArrayBuffer(infoBytes),
+    },
+    hkdfKey,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"],
+  );
+  const raw = new Uint8Array(
+    await crypto.subtle.exportKey("raw", derivedCryptoKey),
+  );
+  return base64urlEncodeBytes(raw);
+};
+
+// ─── Hybrid Post-Quantum Crypto (X25519 + ML-KEM-768, Ed25519 + ML-DSA-65) ──
+
+export const generateHybridKemKeyPair = op({
+  input: z.object({}),
+  output: z.object({ publicKey: z.string(), privateKey: z.string() }),
+  tags: ["crypto", "random"],
+  resources: { memoryBytes: 16384, runtimeMs: 50, diskBytes: 0 },
+  run: () =>
+    Promise.resolve().then(() => {
+      const { publicKey, secretKey } = ml_kem768_x25519.keygen();
+      try {
+        return {
+          publicKey: base64urlEncodeBytes(publicKey),
+          privateKey: base64urlEncodeBytes(secretKey),
+        };
+      } finally {
+        secretKey.fill(0);
+      }
+    }),
+});
+
+export const hybridKemPublicFromPrivate = op({
+  input: z.object({ privateKey: z.string() }),
+  output: z.object({ publicKey: z.string() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 16384, runtimeMs: 25, diskBytes: 0 },
+  run: ({ privateKey }) =>
+    Promise.resolve().then(() => {
+      const secretKey = base64urlDecodeBytes(privateKey);
+      try {
+        const publicKey = ml_kem768_x25519.getPublicKey(secretKey);
+        return { publicKey: base64urlEncodeBytes(publicKey) };
+      } finally {
+        secretKey.fill(0);
+      }
+    }),
+});
+
+export const hybridKemEncapsulate = op({
+  input: z.object({
+    publicKey: z.string(),
+    salt: z.string().optional(),
+    info: z.string().optional(),
+  }),
+  output: z.object({
+    ciphertext: z.string(),
+    sharedKey: z.string(),
+  }),
+  tags: ["crypto", "random"],
+  resources: { memoryBytes: 32768, runtimeMs: 50, diskBytes: 0 },
+  run: async ({ publicKey, salt, info }) => {
+    const pkBytes = base64urlDecodeBytes(publicKey);
+    const { cipherText, sharedSecret } = ml_kem768_x25519.encapsulate(pkBytes);
+    try {
+      const sharedKey = await deriveHybridAesKey(sharedSecret, salt, info);
+      return {
+        ciphertext: base64urlEncodeBytes(cipherText),
+        sharedKey,
+      };
+    } finally {
+      sharedSecret.fill(0);
+    }
+  },
+});
+
+export const hybridKemDecapsulate = op({
+  input: z.object({
+    ciphertext: z.string(),
+    privateKey: z.string(),
+    salt: z.string().optional(),
+    info: z.string().optional(),
+  }),
+  output: z.object({ sharedKey: z.string() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 32768, runtimeMs: 50, diskBytes: 0 },
+  run: async ({ ciphertext, privateKey, salt, info }) => {
+    const ctBytes = base64urlDecodeBytes(ciphertext);
+    const skBytes = base64urlDecodeBytes(privateKey);
+    const sharedSecret = (() => {
+      try {
+        return ml_kem768_x25519.decapsulate(ctBytes, skBytes);
+      } finally {
+        skBytes.fill(0);
+      }
+    })();
+    try {
+      const sharedKey = await deriveHybridAesKey(sharedSecret, salt, info);
+      return { sharedKey };
+    } finally {
+      sharedSecret.fill(0);
+    }
+  },
+});
+
+export const generateHybridSignKeyPair = op({
+  input: z.object({}),
+  output: z.object({ publicKey: z.string(), privateKey: z.string() }),
+  tags: ["crypto", "random"],
+  resources: { memoryBytes: 32768, runtimeMs: 50, diskBytes: 0 },
+  run: () =>
+    Promise.resolve().then(() => {
+      const { publicKey, secretKey } = hybridSigner.keygen();
+      try {
+        return {
+          publicKey: base64urlEncodeBytes(publicKey),
+          privateKey: base64urlEncodeBytes(secretKey),
+        };
+      } finally {
+        secretKey.fill(0);
+      }
+    }),
+});
+
+export const hybridSignPublicFromPrivate = op({
+  input: z.object({ privateKey: z.string() }),
+  output: z.object({ publicKey: z.string() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 32768, runtimeMs: 25, diskBytes: 0 },
+  run: ({ privateKey }) =>
+    Promise.resolve().then(() => {
+      const secretKey = base64urlDecodeBytes(privateKey);
+      try {
+        const publicKey = hybridSigner.getPublicKey(secretKey);
+        return { publicKey: base64urlEncodeBytes(publicKey) };
+      } finally {
+        secretKey.fill(0);
+      }
+    }),
+});
+
+export const hybridSign = op({
+  input: z.object({ data: z.string(), privateKey: z.string() }),
+  output: z.object({ signature: z.string() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 65536, runtimeMs: 50, diskBytes: 0 },
+  run: ({ data, privateKey }) =>
+    Promise.resolve().then(() => {
+      const secretKey = base64urlDecodeBytes(privateKey);
+      try {
+        const dataBytes = new TextEncoder().encode(data);
+        const signature = hybridSigner.sign(dataBytes, secretKey);
+        return { signature: base64urlEncodeBytes(signature) };
+      } finally {
+        secretKey.fill(0);
+      }
+    }),
+});
+
+export const hybridVerify = op({
+  input: z.object({
+    data: z.string(),
+    signature: z.string(),
+    publicKey: z.string(),
+  }),
+  output: z.object({ valid: z.boolean() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 65536, runtimeMs: 50, diskBytes: 0 },
+  run: ({ data, signature, publicKey }) =>
+    Promise.resolve().then(() => {
+      try {
+        const sigBytes = base64urlDecodeBytes(signature);
+        const pkBytes = base64urlDecodeBytes(publicKey);
+        const dataBytes = new TextEncoder().encode(data);
+        return { valid: hybridSigner.verify(sigBytes, dataBytes, pkBytes) };
+      } catch {
+        return { valid: false };
+      }
+    }),
 });

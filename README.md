@@ -555,20 +555,35 @@ hash something that references itself.
 
 ### Crypto
 
-| Op                                           | Description                             |
-| -------------------------------------------- | --------------------------------------- |
-| `generateEd25519KeyPair()`                   | Generate Ed25519 signing keypair        |
-| `generateX25519KeyPair()`                    | Generate X25519 key agreement keypair   |
-| `ed25519Sign({ data, privateKey })`          | Sign data with Ed25519                  |
-| `ed25519PublicFromPrivate({ privateKey })`   | Get Ed25519 public key from private key |
-| `x25519PublicFromPrivate({ privateKey })`    | Get X25519 public key from private key  |
-| `aesGenerateKey()`                           | Generate AES-GCM key                    |
-| `aesEncrypt({ key, plaintext })`             | AES-GCM encrypt                         |
-| `aesDecrypt({ key, ciphertext })`            | AES-GCM decrypt                         |
-| `tryAesDecrypt({ key, iv, ciphertext })`     | Non-throwing AES-GCM decrypt (`{ ok, plaintext, error }`) |
-| `x25519DeriveKey({ privateKey, publicKey })` | Derive shared secret via X25519         |
-| `importIdentity({ exported })`               | Import a serialized identity            |
-| `exportIdentity({ keys })`                   | Export an identity to serializable form |
+#### Hybrid Post-Quantum (Recommended)
+
+Browser-portable hybrid post-quantum primitives combining classical elliptic-curve cryptography with NIST FIPS 203 (ML-KEM-768) and FIPS 204 (ML-DSA-65). Keys, ciphertexts, and signatures are base64url-encoded.
+
+| Op                                                                      | Description                                                                                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `generateHybridKemKeyPair()`                                            | Generate `X25519 + ML-KEM-768` hybrid KEM keypair (`{ publicKey, privateKey }`)                         |
+| `hybridKemPublicFromPrivate({ privateKey })`                            | Derive `X25519 + ML-KEM-768` hybrid public key from private key (`{ publicKey }`)                       |
+| `hybridKemEncapsulate({ publicKey, salt?, info? })`                     | Encapsulate to recipient public key via `X25519 + ML-KEM-768` + HKDF-SHA-256 (`{ ciphertext, sharedKey }`) |
+| `hybridKemDecapsulate({ ciphertext, privateKey, salt?, info? })`        | Decapsulate ciphertext via `X25519 + ML-KEM-768` + HKDF-SHA-256 to recover 256-bit AES-GCM `sharedKey`  |
+| `generateHybridSignKeyPair()`                                           | Generate `Ed25519 + ML-DSA-65` hybrid signing keypair (`{ publicKey, privateKey }`)                     |
+| `hybridSignPublicFromPrivate({ privateKey })`                           | Derive `Ed25519 + ML-DSA-65` hybrid public key from private key (`{ publicKey }`)                       |
+| `hybridSign({ data, privateKey })`                                      | Sign data with `Ed25519 + ML-DSA-65` (`{ signature }`)                                                  |
+| `hybridVerify({ data, signature, publicKey })`                          | Non-throwing verification of `Ed25519 + ML-DSA-65` signature (`{ valid }`; requires both to pass)       |
+
+#### Symmetric & Classical (Backward Compatibility)
+
+| Op                                                                | Description                                               |
+| ----------------------------------------------------------------- | --------------------------------------------------------- |
+| `aesGenerateKey()`                                                | Generate 256-bit AES-GCM key (`{ key }`)                  |
+| `aesEncrypt({ plaintext, key })`                                  | AES-GCM encrypt (`{ ciphertext, iv }`)                    |
+| `aesDecrypt({ ciphertext, iv, key })`                             | AES-GCM decrypt (`{ plaintext }`)                         |
+| `tryAesDecrypt({ ciphertext, iv, key })`                          | Non-throwing AES-GCM decrypt (`{ ok, plaintext, error }`) |
+| `generateEd25519KeyPair()`                                        | Generate Ed25519 signing keypair (classical)              |
+| `generateX25519KeyPair()`                                         | Generate X25519 key agreement keypair (classical)         |
+| `ed25519Sign({ data, privateKey })`                               | Sign data with Ed25519 (classical)                        |
+| `ed25519PublicFromPrivate({ privateKey })`                        | Get Ed25519 public key from private key (classical)       |
+| `x25519PublicFromPrivate({ privateKey })`                         | Get X25519 public key from private key (classical)        |
+| `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })`   | Derive shared AES-GCM key via X25519 + HKDF (classical)   |
 
 ### Sources
 
@@ -735,7 +750,8 @@ const tsCode = toTypescript(program);
 // or: toTypescript(program, "greet") to emit only one function
 ```
 
-The output uses the Web Crypto API for all crypto operations. Each function
+The output uses the Web Crypto API for classical and symmetric crypto operations
+(and lazy-loads `@noble/post-quantum` when hybrid post-quantum ops are used). Each function
 takes its parameters as a `Record<string, any>` plus an `ExecutionContext` for
 IO ops (`httpRequest`). Functions that only use pure ops still require the
 context parameter for a uniform interface.

@@ -192,6 +192,23 @@ export const builtinRegistry: ReadonlyMap<string, OpEntry> = new Map<
   ["aesDecrypt", direct(crypto.aesDecrypt)],
   ["tryAesDecrypt", direct(crypto.tryAesDecrypt)],
   ["x25519DeriveKey", direct(crypto.x25519DeriveKey)],
+  ["generateHybridKemKeyPair", direct(crypto.generateHybridKemKeyPair)],
+  [
+    "hybridKemPublicFromPrivate",
+    direct(crypto.hybridKemPublicFromPrivate, "privateKey"),
+  ],
+  [
+    "hybridKemEncapsulate",
+    direct(crypto.hybridKemEncapsulate, "publicKey"),
+  ],
+  ["hybridKemDecapsulate", direct(crypto.hybridKemDecapsulate)],
+  ["generateHybridSignKeyPair", direct(crypto.generateHybridSignKeyPair)],
+  [
+    "hybridSignPublicFromPrivate",
+    direct(crypto.hybridSignPublicFromPrivate, "privateKey"),
+  ],
+  ["hybridSign", direct(crypto.hybridSign)],
+  ["hybridVerify", direct(crypto.hybridVerify)],
   // io
   [
     "httpRequest",

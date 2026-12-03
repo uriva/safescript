@@ -586,6 +586,53 @@ async def _op_try_aes_decrypt(args: dict) -> dict:
         return {"ok": False, "plaintext": "", "error": str(e)}
 
 
+def _require_pq(op_name: str):
+    raise RuntimeError(
+        f"{op_name} requires a hybrid post-quantum backend (X25519 + ML-KEM-768 / Ed25519 + ML-DSA-65). "
+        "Run via the TypeScript/Deno runtime (@noble/post-quantum) or provide a compatible Python backend."
+    )
+
+
+async def _op_generate_hybrid_kem_key_pair(args: dict) -> dict:
+    _require_pq("generateHybridKemKeyPair")
+    return {}
+
+
+async def _op_hybrid_kem_public_from_private(args: dict) -> dict:
+    _require_pq("hybridKemPublicFromPrivate")
+    return {}
+
+
+async def _op_hybrid_kem_encapsulate(args: dict) -> dict:
+    _require_pq("hybridKemEncapsulate")
+    return {}
+
+
+async def _op_hybrid_kem_decapsulate(args: dict) -> dict:
+    _require_pq("hybridKemDecapsulate")
+    return {}
+
+
+async def _op_generate_hybrid_sign_key_pair(args: dict) -> dict:
+    _require_pq("generateHybridSignKeyPair")
+    return {}
+
+
+async def _op_hybrid_sign_public_from_private(args: dict) -> dict:
+    _require_pq("hybridSignPublicFromPrivate")
+    return {}
+
+
+async def _op_hybrid_sign(args: dict) -> dict:
+    _require_pq("hybridSign")
+    return {}
+
+
+async def _op_hybrid_verify(args: dict) -> dict:
+    _require_pq("hybridVerify")
+    return {}
+
+
 _OPS = {
     "jsonParse": _op_json_parse,
     "parseJson": _op_json_parse,
@@ -637,6 +684,14 @@ _OPS = {
     "aesDecrypt": _op_aes_decrypt,
     "tryAesDecrypt": _op_try_aes_decrypt,
     "x25519DeriveKey": _op_x25519_derive_key,
+    "generateHybridKemKeyPair": _op_generate_hybrid_kem_key_pair,
+    "hybridKemPublicFromPrivate": _op_hybrid_kem_public_from_private,
+    "hybridKemEncapsulate": _op_hybrid_kem_encapsulate,
+    "hybridKemDecapsulate": _op_hybrid_kem_decapsulate,
+    "generateHybridSignKeyPair": _op_generate_hybrid_sign_key_pair,
+    "hybridSignPublicFromPrivate": _op_hybrid_sign_public_from_private,
+    "hybridSign": _op_hybrid_sign,
+    "hybridVerify": _op_hybrid_verify,
 }
 
 _IO_OPS = {"httpRequest"}

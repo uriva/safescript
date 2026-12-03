@@ -2726,6 +2726,52 @@ const BUILTIN_SIGNATURES: Record<
     },
     returnType: tStr,
   },
+  generateHybridKemKeyPair: {
+    params: {},
+    returnType: tObj([
+      { name: "publicKey", type: tStr },
+      { name: "privateKey", type: tStr },
+    ]),
+  },
+  hybridKemPublicFromPrivate: {
+    params: { privateKey: tStr },
+    returnType: tObj([{ name: "publicKey", type: tStr }]),
+  },
+  hybridKemEncapsulate: {
+    params: { publicKey: tStr, salt: tStr, info: tStr },
+    returnType: tObj([
+      { name: "ciphertext", type: tStr },
+      { name: "sharedKey", type: tStr },
+    ]),
+  },
+  hybridKemDecapsulate: {
+    params: {
+      ciphertext: tStr,
+      privateKey: tStr,
+      salt: tStr,
+      info: tStr,
+    },
+    returnType: tObj([{ name: "sharedKey", type: tStr }]),
+  },
+  generateHybridSignKeyPair: {
+    params: {},
+    returnType: tObj([
+      { name: "publicKey", type: tStr },
+      { name: "privateKey", type: tStr },
+    ]),
+  },
+  hybridSignPublicFromPrivate: {
+    params: { privateKey: tStr },
+    returnType: tObj([{ name: "publicKey", type: tStr }]),
+  },
+  hybridSign: {
+    params: { data: tStr, privateKey: tStr },
+    returnType: tObj([{ name: "signature", type: tStr }]),
+  },
+  hybridVerify: {
+    params: { data: tStr, signature: tStr, publicKey: tStr },
+    returnType: tObj([{ name: "valid", type: tBool }]),
+  },
   httpRequest: {
     params: {
       host: tStr,

@@ -19,7 +19,6 @@ const B64_NEEDED_OPS = new Set([
   "generateEd25519KeyPair",
   "generateX25519KeyPair",
   "ed25519PublicFromPrivate",
-  "ed25519PublicFromPrivate",
   "x25519PublicFromPrivate",
   "ed25519Sign",
   "aesGenerateKey",
@@ -27,7 +26,26 @@ const B64_NEEDED_OPS = new Set([
   "aesDecrypt",
   "tryAesDecrypt",
   "x25519DeriveKey",
+  "generateHybridKemKeyPair",
+  "hybridKemPublicFromPrivate",
+  "hybridKemEncapsulate",
+  "hybridKemDecapsulate",
+  "generateHybridSignKeyPair",
+  "hybridSignPublicFromPrivate",
+  "hybridSign",
+  "hybridVerify",
   "randomBytes",
+]);
+
+const PQ_NEEDED_OPS = new Set([
+  "generateHybridKemKeyPair",
+  "hybridKemPublicFromPrivate",
+  "hybridKemEncapsulate",
+  "hybridKemDecapsulate",
+  "generateHybridSignKeyPair",
+  "hybridSignPublicFromPrivate",
+  "hybridSign",
+  "hybridVerify",
 ]);
 
 const UNSAFE_LITERAL_KEYS = new Set([
@@ -174,6 +192,26 @@ const buildOpEntries = (strip: boolean): Record<string, string> => ({
   x25519DeriveKey: strip
     ? `x25519DeriveKey: async (args) => {\n    const priv = await _crypto.subtle.importKey("pkcs8", _b64urlDecode(args.myPrivateKey), "X25519", false, ["deriveBits"]);\n    const pub = await _crypto.subtle.importKey("raw", _b64urlDecode(args.theirPublicKey), "X25519", false, []);\n    const bits = await _crypto.subtle.deriveBits({ name: "X25519", public: pub }, priv, 256);\n    const hkdf = await _crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);\n    const dk = await _crypto.subtle.deriveKey(\n      { name: "HKDF", hash: "SHA-256", salt: _b64urlDecode(args.salt), info: new TextEncoder().encode(args.info) },\n      hkdf, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],\n    );\n    return { derivedKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", dk))) };\n  },`
     : `x25519DeriveKey: async (args: { myPrivateKey: string; theirPublicKey: string; salt: string; info: string }) => {\n    const priv = await _crypto.subtle.importKey("pkcs8", _b64urlDecode(args.myPrivateKey), "X25519", false, ["deriveBits"]);\n    const pub = await _crypto.subtle.importKey("raw", _b64urlDecode(args.theirPublicKey), "X25519", false, []);\n    const bits = await _crypto.subtle.deriveBits({ name: "X25519", public: pub }, priv, 256);\n    const hkdf = await _crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);\n    const dk = await _crypto.subtle.deriveKey(\n      { name: "HKDF", hash: "SHA-256", salt: _b64urlDecode(args.salt), info: new TextEncoder().encode(args.info) },\n      hkdf, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],\n    );\n    return { derivedKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", dk))) };\n  },`,
+  generateHybridKemKeyPair: `generateHybridKemKeyPair: async () => {\n    const { kem } = await _loadPq();\n    const { publicKey, secretKey } = kem.keygen();\n    try {\n      return { publicKey: _b64url(publicKey), privateKey: _b64url(secretKey) };\n    } finally {\n      secretKey.fill(0);\n    }\n  },`,
+  hybridKemPublicFromPrivate: strip
+    ? `hybridKemPublicFromPrivate: async (args) => {\n    const { kem } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      return { publicKey: _b64url(kem.getPublicKey(sk)) };\n    } finally {\n      sk.fill(0);\n    }\n  },`
+    : `hybridKemPublicFromPrivate: async (args: { privateKey: string }) => {\n    const { kem } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      return { publicKey: _b64url(kem.getPublicKey(sk)) };\n    } finally {\n      sk.fill(0);\n    }\n  },`,
+  hybridKemEncapsulate: strip
+    ? `hybridKemEncapsulate: async (args) => {\n    const { kem } = await _loadPq();\n    const { cipherText, sharedSecret } = kem.encapsulate(_b64urlDecode(args.publicKey));\n    try {\n      const sharedKey = await _deriveHybridAesKey(sharedSecret, args.salt, args.info);\n      return { ciphertext: _b64url(cipherText), sharedKey };\n    } finally {\n      sharedSecret.fill(0);\n    }\n  },`
+    : `hybridKemEncapsulate: async (args: { publicKey: string; salt?: string; info?: string }) => {\n    const { kem } = await _loadPq();\n    const { cipherText, sharedSecret } = kem.encapsulate(_b64urlDecode(args.publicKey));\n    try {\n      const sharedKey = await _deriveHybridAesKey(sharedSecret, args.salt, args.info);\n      return { ciphertext: _b64url(cipherText), sharedKey };\n    } finally {\n      sharedSecret.fill(0);\n    }\n  },`,
+  hybridKemDecapsulate: strip
+    ? `hybridKemDecapsulate: async (args) => {\n    const { kem } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    const sharedSecret = (() => {\n      try {\n        return kem.decapsulate(_b64urlDecode(args.ciphertext), sk);\n      } finally {\n        sk.fill(0);\n      }\n    })();\n    try {\n      const sharedKey = await _deriveHybridAesKey(sharedSecret, args.salt, args.info);\n      return { sharedKey };\n    } finally {\n      sharedSecret.fill(0);\n    }\n  },`
+    : `hybridKemDecapsulate: async (args: { ciphertext: string; privateKey: string; salt?: string; info?: string }) => {\n    const { kem } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    const sharedSecret = (() => {\n      try {\n        return kem.decapsulate(_b64urlDecode(args.ciphertext), sk);\n      } finally {\n        sk.fill(0);\n      }\n    })();\n    try {\n      const sharedKey = await _deriveHybridAesKey(sharedSecret, args.salt, args.info);\n      return { sharedKey };\n    } finally {\n      sharedSecret.fill(0);\n    }\n  },`,
+  generateHybridSignKeyPair: `generateHybridSignKeyPair: async () => {\n    const { sign } = await _loadPq();\n    const { publicKey, secretKey } = sign.keygen();\n    try {\n      return { publicKey: _b64url(publicKey), privateKey: _b64url(secretKey) };\n    } finally {\n      secretKey.fill(0);\n    }\n  },`,
+  hybridSignPublicFromPrivate: strip
+    ? `hybridSignPublicFromPrivate: async (args) => {\n    const { sign } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      return { publicKey: _b64url(sign.getPublicKey(sk)) };\n    } finally {\n      sk.fill(0);\n    }\n  },`
+    : `hybridSignPublicFromPrivate: async (args: { privateKey: string }) => {\n    const { sign } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      return { publicKey: _b64url(sign.getPublicKey(sk)) };\n    } finally {\n      sk.fill(0);\n    }\n  },`,
+  hybridSign: strip
+    ? `hybridSign: async (args) => {\n    const { sign } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      const sig = sign.sign(new TextEncoder().encode(args.data), sk);\n      return { signature: _b64url(sig) };\n    } finally {\n      sk.fill(0);\n    }\n  },`
+    : `hybridSign: async (args: { data: string; privateKey: string }) => {\n    const { sign } = await _loadPq();\n    const sk = _b64urlDecode(args.privateKey);\n    try {\n      const sig = sign.sign(new TextEncoder().encode(args.data), sk);\n      return { signature: _b64url(sig) };\n    } finally {\n      sk.fill(0);\n    }\n  },`,
+  hybridVerify: strip
+    ? `hybridVerify: async (args) => {\n    try {\n      const { sign } = await _loadPq();\n      return { valid: sign.verify(_b64urlDecode(args.signature), new TextEncoder().encode(args.data), _b64urlDecode(args.publicKey)) };\n    } catch {\n      return { valid: false };\n    }\n  },`
+    : `hybridVerify: async (args: { data: string; signature: string; publicKey: string }) => {\n    try {\n      const { sign } = await _loadPq();\n      return { valid: sign.verify(_b64urlDecode(args.signature), new TextEncoder().encode(args.data), _b64urlDecode(args.publicKey)) };\n    } catch {\n      return { valid: false };\n    }\n  },`,
   timestamp: `timestamp: async () => ({ timestamp: Date.now() }),`,
   buildMultipartBody: strip
     ? `buildMultipartBody: async (args) => {\n    const bBytes = _crypto.getRandomValues(new Uint8Array(16));\n    const boundary = "----SafescriptMultipartBoundary" + Array.from(bBytes, (b) => b.toString(16).padStart(2, "0")).join("");\n    const clean = (s) => String(s).replace(/[\\r\\n"]/g, "");\n    const parts = [];\n    if (args.fields) {\n      for (const [name, value] of _Object.entries(args.fields)) {\n        parts.push(\`--\${boundary}\\r\\nContent-Disposition: form-data; name="\${clean(name)}"\\r\\n\\r\\n\${value}\\r\\n\`);\n      }\n    }\n    if (args.files) {\n      for (const file of args.files) {\n        parts.push(\`--\${boundary}\\r\\nContent-Disposition: form-data; name="\${clean(file.name)}"; filename="\${clean(file.filename)}"\\r\\nContent-Type: \${clean(file.contentType)}\\r\\n\\r\\n\${file.content}\\r\\n\`);\n      }\n    }\n    parts.push(\`--\${boundary}--\\r\\n\`);\n    return { body: parts.join(""), boundary };\n  },`
@@ -196,6 +234,8 @@ const buildPreamble = (
     : Object.keys(opEntries);
   const needsB64 = !usedOps ||
     selectedKeys.some((k) => B64_NEEDED_OPS.has(k));
+  const needsPq = !usedOps ||
+    selectedKeys.some((k) => PQ_NEEDED_OPS.has(k));
   const needsHttp = !usedOps || selectedKeys.includes("httpRequest");
   const needsRegex = !usedOps || selectedKeys.includes("stringRegex");
 
@@ -219,6 +259,14 @@ const buildPreamble = (
       strip
         ? `const _b64url = (bytes) => {\n  const chunks = [];\n  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));\n  return btoa(chunks.join("")).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");\n};\n\nconst _b64urlDecode = (str) => {\n  const padded = str.replace(/-/g, "+").replace(/_/g, "/");\n  const binary = atob(padded);\n  const bytes = new Uint8Array(binary.length);\n  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);\n  return bytes;\n};`
         : `const _b64url = (bytes: Uint8Array): string => {\n  const chunks: string[] = [];\n  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));\n  return btoa(chunks.join("")).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");\n};\n\nconst _b64urlDecode = (str: string): Uint8Array => {\n  const padded = str.replace(/-/g, "+").replace(/_/g, "/");\n  const binary = atob(padded);\n  const bytes = new Uint8Array(binary.length);\n  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);\n  return bytes;\n};`,
+    );
+  }
+
+  if (needsPq) {
+    lines.push(
+      strip
+        ? `const _HYBRID_KEM_DEFAULT_INFO = "safescript-hybrid-kem-x25519-mlkem768-v1";\nconst _toArrayBuffer = (bytes) => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);\nconst _pqState = { value: null };\nconst _loadPq = async () => {\n  if (!_pqState.value) {\n    const [hybrid, mlDsa, ed, sha3] = await Promise.all([\n      import("@noble/post-quantum/hybrid.js"),\n      import("@noble/post-quantum/ml-dsa.js"),\n      import("@noble/curves/ed25519.js"),\n      import("@noble/hashes/sha3.js"),\n    ]);\n    _pqState.value = {\n      kem: hybrid.ml_kem768_x25519,\n      sign: hybrid.combineSigners(32, hybrid.expandSeedXof(sha3.shake256), mlDsa.ml_dsa65, hybrid.ecSigner(ed.ed25519)),\n    };\n  }\n  return _pqState.value;\n};\nconst _deriveHybridAesKey = async (sharedSecret, salt, info) => {\n  const saltBytes = salt !== undefined && salt.length > 0 ? _b64urlDecode(salt) : new Uint8Array(0);\n  const infoBytes = new TextEncoder().encode(info !== undefined && info.length > 0 ? info : _HYBRID_KEM_DEFAULT_INFO);\n  const hkdf = await _crypto.subtle.importKey("raw", _toArrayBuffer(sharedSecret), "HKDF", false, ["deriveKey"]);\n  const dk = await _crypto.subtle.deriveKey(\n    { name: "HKDF", hash: "SHA-256", salt: _toArrayBuffer(saltBytes), info: _toArrayBuffer(infoBytes) },\n    hkdf, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],\n  );\n  return _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", dk)));\n};`
+        : `const _HYBRID_KEM_DEFAULT_INFO = "safescript-hybrid-kem-x25519-mlkem768-v1";\nconst _toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;\n// deno-lint-ignore no-explicit-any\nconst _pqState: { value: any } = { value: null };\n// deno-lint-ignore no-explicit-any\nconst _loadPq = async (): Promise<any> => {\n  if (!_pqState.value) {\n    const [hybrid, mlDsa, ed, sha3] = await Promise.all([\n      import("@noble/post-quantum/hybrid.js"),\n      import("@noble/post-quantum/ml-dsa.js"),\n      import("@noble/curves/ed25519.js"),\n      import("@noble/hashes/sha3.js"),\n    ]);\n    _pqState.value = {\n      kem: hybrid.ml_kem768_x25519,\n      sign: hybrid.combineSigners(32, hybrid.expandSeedXof(sha3.shake256), mlDsa.ml_dsa65, hybrid.ecSigner(ed.ed25519)),\n    };\n  }\n  return _pqState.value;\n};\nconst _deriveHybridAesKey = async (sharedSecret: Uint8Array, salt?: string, info?: string): Promise<string> => {\n  const saltBytes = salt !== undefined && salt.length > 0 ? _b64urlDecode(salt) : new Uint8Array(0);\n  const infoBytes = new TextEncoder().encode(info !== undefined && info.length > 0 ? info : _HYBRID_KEM_DEFAULT_INFO);\n  const hkdf = await _crypto.subtle.importKey("raw", _toArrayBuffer(sharedSecret), "HKDF", false, ["deriveKey"]);\n  const dk = await _crypto.subtle.deriveKey(\n    { name: "HKDF", hash: "SHA-256", salt: _toArrayBuffer(saltBytes), info: _toArrayBuffer(infoBytes) },\n    hkdf, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],\n  );\n  return _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", dk)));\n};`,
     );
   }
 

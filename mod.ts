@@ -43,11 +43,21 @@ export {
   aesDecrypt,
   aesEncrypt,
   aesGenerateKey,
+  ed25519PublicFromPrivate,
   ed25519Sign,
   generateEd25519KeyPair,
+  generateHybridKemKeyPair,
+  generateHybridSignKeyPair,
   generateX25519KeyPair,
+  hybridKemDecapsulate,
+  hybridKemEncapsulate,
+  hybridKemPublicFromPrivate,
+  hybridSign,
+  hybridSignPublicFromPrivate,
+  hybridVerify,
   tryAesDecrypt,
   x25519DeriveKey,
+  x25519PublicFromPrivate,
 } from "./src/ops/crypto.ts";
 export { defaultHttpTimeoutMs, httpRequest } from "./src/ops/io.ts";
 export { literal, randomBytes, timestamp } from "./src/ops/source.ts";

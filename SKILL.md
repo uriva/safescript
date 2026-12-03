@@ -12,4 +12,4 @@ Use `analyze_safescript` to inspect a script's static signature before running i
 
 ## References
 Load the `safescript-language-reference` (`references/safescript-language-reference.md`) before writing or analyzing any Safescript code:
-- `safescript-language-reference.md`: Complete Safescript syntax, JS/TS differences, and built-in operations reference.
+- `safescript-language-reference.md`: Complete Safescript syntax, JS/TS differences, and built-in operations reference (including hybrid post-quantum crypto: `X25519 + ML-KEM-768` KEM and `Ed25519 + ML-DSA-65` signing).

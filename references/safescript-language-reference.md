@@ -185,20 +185,30 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
 ### Crypto & Source Ops
 
 - `sha256` **(unary `data`)**: `sha256(str)` → `{ hash: string }` (base64url).
-- `generateEd25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
-- `ed25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
-- `ed25519Sign({ data, privateKey })` → `{ signature: string }`.
-- `generateX25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
-- `x25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
-- `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })` →
-  `{ derivedKey: string }`.
-- `aesGenerateKey()` → `{ key: string }`.
-- `aesEncrypt({ plaintext, key })` → `{ ciphertext: string, iv: string }`.
-- `aesDecrypt({ ciphertext, iv, key })` → `{ plaintext: string }`.
-- `tryAesDecrypt({ ciphertext, iv, key })` → `{ ok: boolean, plaintext: string, error: string }` (non-throwing AES-GCM decrypt).
-- `timestamp()` → `{ timestamp: number }` (ms; marks `env:timestamp`).
-- `randomBytes` **(unary `length`)**: `randomBytes(32)` → `{ bytes: string }`
-  (base64url; marks `env:randomBytes`).
+- **Hybrid Post-Quantum (recommended):**
+  - `generateHybridKemKeyPair()` → `{ publicKey: string, privateKey: string }` (`X25519 + ML-KEM-768`, marks `env:randomBytes`).
+  - `hybridKemPublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `hybridKemEncapsulate` **(unary `publicKey`)**: `hybridKemEncapsulate({ publicKey, salt?, info? })` → `{ ciphertext: string, sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM key; marks `env:randomBytes`).
+  - `hybridKemDecapsulate({ ciphertext, privateKey, salt?, info? })` → `{ sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM key).
+  - `generateHybridSignKeyPair()` → `{ publicKey: string, privateKey: string }` (`Ed25519 + ML-DSA-65`, marks `env:randomBytes`).
+  - `hybridSignPublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `hybridSign({ data, privateKey })` → `{ signature: string }`.
+  - `hybridVerify({ data, signature, publicKey })` → `{ valid: boolean }` (non-throwing; requires both Ed25519 and ML-DSA-65 verification to succeed).
+- **Symmetric AES-GCM:**
+  - `aesGenerateKey()` → `{ key: string }`.
+  - `aesEncrypt({ plaintext, key })` → `{ ciphertext: string, iv: string }`.
+  - `aesDecrypt({ ciphertext, iv, key })` → `{ plaintext: string }`.
+  - `tryAesDecrypt({ ciphertext, iv, key })` → `{ ok: boolean, plaintext: string, error: string }` (non-throwing AES-GCM decrypt).
+- **Classical (backward compatibility):**
+  - `generateEd25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
+  - `ed25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `ed25519Sign({ data, privateKey })` → `{ signature: string }`.
+  - `generateX25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
+  - `x25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })` → `{ derivedKey: string }`.
+- **Sources:**
+  - `timestamp()` → `{ timestamp: number }` (ms; marks `env:timestamp`).
+  - `randomBytes` **(unary `length`)**: `randomBytes(32)` → `{ bytes: string }` (base64url; marks `env:randomBytes`).
 
 ## 5. Testing (`override`) & Imports
 

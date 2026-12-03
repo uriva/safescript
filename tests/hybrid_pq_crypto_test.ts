@@ -494,7 +494,6 @@ Deno.test("toPython - transpiles all hybrid PQ ops into valid Python syntax", as
 
   // Verify generated Python parses cleanly via python3 -m py_compile
   const tmpFile = await Deno.makeTempFile({
-    dir: "/tmp/opencode",
     suffix: ".py",
   });
   try {

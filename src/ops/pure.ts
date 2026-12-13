@@ -150,6 +150,7 @@ export const validateSafeRegex = (pattern: string, text: string): void => {
         rest.startsWith("?!") ||
         rest.startsWith("?<=") ||
         rest.startsWith("?<!");
+      const namedGroupMatch = !isLookaround ? /^\?<[^>=!]+>/.exec(rest) : null;
       if (rest.startsWith("?<=") || rest.startsWith("?<!")) {
         i += 3;
       } else if (
@@ -158,6 +159,8 @@ export const validateSafeRegex = (pattern: string, text: string): void => {
         rest.startsWith("?!")
       ) {
         i += 2;
+      } else if (namedGroupMatch) {
+        i += namedGroupMatch[0].length;
       }
       stack.push({
         hasQuantifier: false,

@@ -29,6 +29,7 @@ export type ExecOptions = {
   readonly composeLookup?: (name: string) => Dag | undefined;
   readonly steps?: { count: number };
   readonly depth?: number;
+  readonly maxSteps?: number;
 };
 
 type ExecState = {
@@ -36,13 +37,14 @@ type ExecState = {
   readonly composeLookup?: (name: string) => Dag | undefined;
   readonly steps: { count: number };
   readonly depth: number;
+  readonly maxSteps: number;
 };
 
 const tickStep = (exec: ExecState): void => {
   exec.steps.count++;
-  if (exec.steps.count > MAX_EXECUTION_STEPS) {
+  if (exec.steps.count > exec.maxSteps) {
     throw new Error(
-      `Execution step budget exceeded (${MAX_EXECUTION_STEPS})`,
+      `Execution step budget exceeded (${exec.maxSteps})`,
     );
   }
 };
@@ -694,4 +696,5 @@ export const executeDag = (
     composeLookup: options?.composeLookup,
     steps: options?.steps ?? { count: 0 },
     depth: options?.depth ?? 0,
+    maxSteps: options?.maxSteps ?? MAX_EXECUTION_STEPS,
   });

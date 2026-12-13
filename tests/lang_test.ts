@@ -3472,3 +3472,144 @@ Deno.test("interpret - nullish coalescing operator (??)", async () => {
     present: "Ada",
   });
 });
+
+Deno.test("parser - self-referential and cyclic type inference does not overflow stack", async () => {
+  const prog = parseSource(`
+    unwrapTernary = (payload) => {
+      data = payload.data != null ? payload.data : payload
+      return data
+    }
+    unwrapNullish = (payload) => {
+      data = payload.data ?? payload
+      return data
+    }
+    selfIndex = (arr) => {
+      x = arr
+      x = x[0]
+      return x
+    }
+    mutualCycle = (a, b) => {
+      x = a.next ?? b
+      y = b.next ?? a
+      return { x, y }
+    }
+  `);
+  assertEquals(
+    await interpret(
+      prog,
+      "unwrapTernary",
+      { payload: { data: "ok" } },
+      dummyCtx,
+    ),
+    "ok",
+  );
+  assertEquals(
+    await interpret(
+      prog,
+      "unwrapTernary",
+      { payload: { name: "raw" } },
+      dummyCtx,
+    ),
+    { name: "raw" },
+  );
+  assertEquals(
+    await interpret(
+      prog,
+      "unwrapNullish",
+      { payload: { data: "ok" } },
+      dummyCtx,
+    ),
+    "ok",
+  );
+  assertEquals(
+    await interpret(prog, "selfIndex", { arr: ["first", "second"] }, dummyCtx),
+    "first",
+  );
+  assertEquals(
+    await interpret(
+      prog,
+      "mutualCycle",
+      { a: { next: "a1" }, b: { next: "b1" } },
+      dummyCtx,
+    ),
+    { x: "a1", y: "b1" },
+  );
+});
+
+Deno.test("parser & interpret - stringRegex accepts non-capturing and named groups and infers text/pattern", async () => {
+  const prog = parseSource(`
+    matchNonCapturing = (s, pat) => stringRegex({ text: s, pattern: pat })
+    matchLiteral = (s) => stringRegex(s, "(?:abc)+")
+    matchNamed = (s) => stringRegex(s, "(?<word>abc)+")
+  `);
+  const fn = prog.functions.find((f) => f.name === "matchNonCapturing");
+  assertEquals(fn?.params.map((p) => p.type), [
+    { kind: "primitive", name: "string" },
+    { kind: "primitive", name: "string" },
+  ]);
+  assertEquals(
+    await interpret(
+      prog,
+      "matchNonCapturing",
+      { s: "abcabc", pat: "(?:abc)+" },
+      dummyCtx,
+    ),
+    { match: true, groups: [] },
+  );
+  assertEquals(
+    await interpret(prog, "matchLiteral", { s: "zzabcabczz" }, dummyCtx),
+    { match: true, groups: [] },
+  );
+  assertEquals(
+    await interpret(prog, "matchNamed", { s: "abcabc" }, dummyCtx),
+    { match: true, groups: ["abc"] },
+  );
+  await assertRejects(
+    () =>
+      interpret(
+        prog,
+        "matchNonCapturing",
+        { s: "aaaa!", pat: "(?:a+)+" },
+        dummyCtx,
+      ),
+    Error,
+    "nested quantifiers",
+  );
+  await assertRejects(
+    () =>
+      interpret(
+        prog,
+        "matchNonCapturing",
+        { s: "aaaa!", pat: "(?<g>a+)+" },
+        dummyCtx,
+      ),
+    Error,
+    "nested quantifiers",
+  );
+});
+
+Deno.test("interpret - custom maxSteps option overrides default step budget", async () => {
+  const items = Array.from({ length: 20 }, (_, i) => i);
+  const prog = parseSource(`
+    sumSquares = (arr) => reduce((acc, x) => acc + x * x, 0, arr)
+  `);
+  await assertRejects(
+    () =>
+      interpret(prog, "sumSquares", { arr: items }, dummyCtx, builtinRegistry, {
+        maxSteps: 10,
+      }),
+    Error,
+    "Execution step budget exceeded (10)",
+  );
+  assertEquals(
+    await interpret(
+      prog,
+      "sumSquares",
+      { arr: items },
+      dummyCtx,
+      builtinRegistry,
+      { maxSteps: 500_000 },
+    ),
+    2470,
+  );
+});

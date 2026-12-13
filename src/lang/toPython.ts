@@ -124,6 +124,15 @@ def _validate_regex(pattern: str, text: str) -> None:
             i += 1
             continue
         if ch == "(":
+            rest = pattern[i + 1:]
+            if rest.startswith("?<=") or rest.startswith("?<!"):
+                i += 3
+            elif rest.startswith("?:") or rest.startswith("?=") or rest.startswith("?!"):
+                i += 2
+            else:
+                nm = _re.match(r"^\\?P?<[^>=!]+>", rest)
+                if nm is not None:
+                    i += _builtins.len(nm.group(0))
             stack.append({"q": False})
             last_group = None
             i += 1

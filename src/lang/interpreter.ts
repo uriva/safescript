@@ -15,14 +15,22 @@ import { buildDag, type Dag, type FnMap } from "./graph.ts";
 import { executeDag } from "./graphExec.ts";
 import { validateProgramSemantics } from "./parser.ts";
 
+export type InterpretOptions = {
+  readonly maxSteps?: number;
+};
+
 export const interpret = (
   program: Program,
   functionName: string,
   args: Record<string, unknown>,
   ctx: ExecutionContext,
   registry: ReadonlyMap<string, OpEntry> = builtinRegistry,
-  _sourcePath = "",
+  sourcePathOrOptions: string | InterpretOptions = "",
+  options?: InterpretOptions,
 ): Promise<unknown> => {
+  const resolvedOptions = typeof sourcePathOrOptions === "object"
+    ? sourcePathOrOptions
+    : options;
   const entry = program.functions.find((f) => f.name === functionName);
   if (!entry) throw new Error(`Function '${functionName}' not found`);
   validateProgramSemantics(program, [entry]);
@@ -53,5 +61,6 @@ export const interpret = (
     executeDag(entryDag, args, registry, {
       ctx,
       composeLookup: lookup,
+      maxSteps: resolvedOptions?.maxSteps,
     }));
 };

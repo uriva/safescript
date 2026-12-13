@@ -2613,7 +2613,7 @@ const BUILTIN_SIGNATURES: Record<
     }]),
   },
   stringRegex: {
-    params: { haystack: tStr, regex: tStr },
+    params: { text: tStr, pattern: tStr },
     returnType: tObj([{ name: "match", type: tBool }, {
       name: "groups",
       type: tArr(tStr),
@@ -2796,14 +2796,37 @@ const inferTypes = (program: Program): void => {
   const resolvedTypes = new Map<TypeExpr, TypeExpr>();
   const nodeDescriptions = new Map<TypeExpr, string>();
 
-  const resolve = (t: TypeExpr): TypeExpr => {
+  const resolve = (t: TypeExpr, visiting = new Set<TypeExpr>()): TypeExpr => {
+    if (visiting.has(t)) {
+      return { kind: "primitive", name: "string" };
+    }
     const next = resolvedTypes.get(t);
     if (next) {
-      const res = resolve(next);
+      visiting.add(t);
+      const res = resolve(next, visiting);
+      visiting.delete(t);
       if (res !== next) resolvedTypes.set(t, res);
       return res;
     }
     return t;
+  };
+
+  const occursIn = (
+    needle: TypeExpr,
+    haystack: TypeExpr,
+    seen = new Set<TypeExpr>(),
+  ): boolean => {
+    const r = resolve(haystack);
+    if (r === needle) return true;
+    if (seen.has(r)) return false;
+    seen.add(r);
+    if (r.kind === "array") {
+      return occursIn(needle, r.element, seen);
+    }
+    if (r.kind === "object") {
+      return r.fields.some((f) => occursIn(needle, f.type, seen));
+    }
+    return false;
   };
 
   const unify = (t1: TypeExpr, t2: TypeExpr): void => {
@@ -2812,11 +2835,11 @@ const inferTypes = (program: Program): void => {
     if (r1 === r2) return;
 
     if (r1.kind === "primitive" && r1.name === "inferred") {
-      resolvedTypes.set(r1, r2);
+      if (!occursIn(r1, r2)) resolvedTypes.set(r1, r2);
       return;
     }
     if (r2.kind === "primitive" && r2.name === "inferred") {
-      resolvedTypes.set(r2, r1);
+      if (!occursIn(r2, r1)) resolvedTypes.set(r2, r1);
       return;
     }
 
@@ -2841,26 +2864,35 @@ const inferTypes = (program: Program): void => {
     }
   };
 
-  const resolveDeep = (t: TypeExpr): TypeExpr => {
+  const resolveDeep = (
+    t: TypeExpr,
+    visiting = new Set<TypeExpr>(),
+  ): TypeExpr => {
     const r = resolve(t);
+    if (visiting.has(r)) {
+      return { kind: "primitive", name: "string" };
+    }
     if (r.kind === "primitive") {
       if (r.name === "inferred") {
         return { kind: "primitive", name: "string" };
       }
       return r;
     }
+    visiting.add(r);
     if (r.kind === "array") {
-      return { kind: "array", element: resolveDeep(r.element) };
+      const element = resolveDeep(r.element, visiting);
+      visiting.delete(r);
+      return { kind: "array", element };
     }
     if (r.kind === "object") {
-      return {
-        kind: "object",
-        fields: r.fields.map((f) => ({
-          name: f.name,
-          type: resolveDeep(f.type),
-        })),
-      };
+      const fields = r.fields.map((f) => ({
+        name: f.name,
+        type: resolveDeep(f.type, visiting),
+      }));
+      visiting.delete(r);
+      return { kind: "object", fields };
     }
+    visiting.delete(r);
     return r;
   };
 

@@ -938,3 +938,25 @@ Deno.test("toTypescript & interpret - toString(x), .split()/split(), x != null o
   );
   assertEquals(await runTranspiled(source, "main", args), expected);
 });
+
+Deno.test("toTypescript exec - stringRegex allows (?:abc)+ and (?<word>abc)+ while still rejecting (?:a+)+", async () => {
+  const source = `
+    main = (s: string, pat: string) => stringRegex(s, pat)
+  `;
+  assertEquals(
+    await runTranspiled(source, "main", { s: "abcabc", pat: "(?:abc)+" }),
+    { match: true, groups: [] },
+  );
+  assertEquals(
+    await runTranspiled(source, "main", { s: "abcabc", pat: "(?<word>abc)+" }),
+    { match: true, groups: ["abc"] },
+  );
+  const rejected = await runTranspiled(source, "main", {
+    s: "aaaa!",
+    pat: "(?:a+)+",
+  }).then(
+    () => false,
+    (err: Error) => err.message.includes("nested quantifiers"),
+  );
+  assertEquals(rejected, true);
+});

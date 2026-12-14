@@ -134,24 +134,15 @@ The TypeScript host just wires SQLite (4 tiny ops: \`dbFirst\`, \`dbAll\`, \`dbR
 Static analysis stops being theoretical when you run it across 54 real handlers.
 
 In **AgentMail**:
-- Third-party API keys (\`RESEND_API_KEY\`, \`GEMINI_API_KEY\`, \`POSTHOG_API_KEY\`) never enter safescript at all. \`ExecutionContext.hostHeaders\` injects \`Authorization\` strictly on exact declared host matches (skipped if \`subdomain\` is set, merged after script headers so scripts can't spoof them).
-- \`INBOUND_WEBHOOK_SECRET\` is read via a static \`secretOp\`, which emits \`secret:INBOUND_WEBHOOK_SECRET\` into the signature. Checking \`Signature.explicitDataFlow\` proves at startup that the secret is only used in HMAC verification and never reaches any outbound host or HTTP response.
+- Third-party API keys (\`RESEND_API_KEY\`, \`GEMINI_API_KEY\`, \`POSTHOG_API_KEY\`) never enter application code at all. The host injects \`Authorization\` headers strictly on exact declared host matches (skipped if a subdomain is set, merged after script headers so scripts can't spoof them).
+- \`INBOUND_WEBHOOK_SECRET\` is read through a static secret op, which tags the signature with \`secret:INBOUND_WEBHOOK_SECRET\`. Startup verification proves the secret is only used in HMAC verification and never reaches any outbound host or HTTP response.
 - Read-only routes (\`GET /accounts\`, \`GET /messages\`, \`GET /domains\`) are statically proven to have zero network hosts, zero secret reads, and zero \`db:write\` effects.
 
 In **Split**:
-- Separating \`dbRun\` (\`emits: ["db:write"]\`) from \`dbCacheSet\` (\`emits: ["cache:write"]\`, touching only \`fx_cache\`) proves at startup that no \`GET\` route can ever modify any ledger table.
+- Separating ledger writes (\`db:write\`) from FX cache updates (\`cache:write\`) proves at startup that no \`GET\` route can ever modify any ledger table.
 - Member and group deletion/rotation endpoints are statically proven to contact zero external hosts.
 
-One real subtlety came out of AgentMail's webhook verifier. Under strict non-interference (\`Signature.dataFlow\`), checking \`if (!verifySignature(secret)) return 401\` taints every statement after the \`if\` with 1 bit of control-flow taint from \`secret\`, which falsely flags a later webhook call as "receiving the secret". Keeping full non-interference in \`dataFlow\` while adding \`explicitDataFlow\` (direct value flow only) fixed that cleanly: the host can allow an auth branch while still proving the secret bytes themselves never leave.
-
-## What was missing (and got added to safescript)
-
-Doing real rewrites surfaced every gap immediately. Between \`0.1.60\` and \`0.1.62\`, both projects drove a wave of small, general-purpose additions:
-
-- **AgentMail** drove optional chaining (\`?.\`, \`?.[]\`), order-independent top-level pure bindings (\`dayMs = 24 * 60 * 60 * 1000\`), \`some\`/\`every\`/\`find\`/\`flatMap\`, \`hmacSha256\`, \`timingSafeEqual\`, \`tryJsonParse\`, \`parseUrl\`, \`base64*\`, \`dateIso\`, non-throwing \`httpRequest\`, browser-portable \`bundleProgram\`, \`Signature.effects\`, \`Signature.explicitDataFlow\`, \`hostHeaders\`, and \`createRuntime\`/\`createHttpHandler\`.
-- **Split** drove computed object keys (\`{ ...acc, [k]: v }\`), \`Object.values\`/\`Object.fromEntries\`, \`sortBy\`, indexed \`map((el, i) => ...)\` / \`filter\`, bounded \`range\`, \`arr.reverse()\`, \`Math.pow\`, wildcard \`_\` parameters, destructuring (\`([k, v]) => ...\`, \`{ id, name } = user\`), declarative \`bodySchema\`, file-attributed bundle errors, and \`safescript check\`.
-
-Notice the steep drop-off: AgentMail hit ~12 core gaps, Split hit ~6 functional-programming gaps, and once those landed, porting 30 routes was straightforward.
+One interesting subtlety shows up on webhook auth checks. Under strict non-interference (\`dataFlow\`), checking \`if (!verifySignature(secret)) return 401\` taints every statement after the \`if\` with 1 bit of control-flow taint from \`secret\`, which flags a later outbound call as receiving the secret. Separating full non-interference (\`dataFlow\`) from direct value flow (\`explicitDataFlow\`) resolves that cleanly: a policy can allow an auth guard while still proving the secret bytes themselves never leave.
 
 ## Where the boundary stays
 
@@ -171,7 +162,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
     subtitle:
       "We rewrote two real TypeScript backends (54 endpoints total) into safescript. Both got 25-35% smaller, the host wrappers stayed under 200 lines, and startup policy checks replaced manual security review.",
     date: "2026-12-14",
-    readTime: "6 min read",
+    readTime: "5 min read",
     tags: ["case study", "benchmarks", "architecture"],
     metrics: [
       {

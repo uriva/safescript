@@ -1,10 +1,16 @@
 import {
   assertEquals,
+  assertNotEquals,
   assertRejects,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { tokenize } from "../src/lang/lexer.ts";
 import { parse } from "../src/lang/parser.ts";
-import { hashProgram, normalize } from "../src/lang/normalize.ts";
+import {
+  hashFunctionClosure,
+  hashProgram,
+  normalize,
+  normalizeFunctionClosure,
+} from "../src/lang/normalize.ts";
 import { type FetchSource, resolveImports } from "../src/lang/resolve.ts";
 import { interpret } from "../src/lang/interpreter.ts";
 import { computeSignature } from "../src/lang/signature.ts";
@@ -628,4 +634,67 @@ Deno.test("normalize - map same semantics same hash", async () => {
     main = (arr: number[]) => { return map(double, arr) }
   `);
   assertEquals(hashA, hashB);
+});
+
+Deno.test("normalize - preserves optional chaining semantics", async () => {
+  const hashRegular = await hashProgram(
+    `get = (o: { a: number }) => { return o.a }`,
+  );
+  const hashOptional = await hashProgram(
+    `get = (o: { a: number }) => { return o?.a }`,
+  );
+  assertNotEquals(hashRegular, hashOptional);
+});
+
+Deno.test("hashFunctionClosure - isolates unrelated functions and ignores helper renames", async () => {
+  const progA = parse(
+    tokenize(`
+      add = (x: number, y: number): number => { return x + y }
+      mul = (x: number, y: number): number => { return x * y }
+      testAdd = () => {
+        total = add(2, 3)
+        assert({ condition: total == 5 })
+        return true
+      }
+      testMul = () => {
+        assert({ condition: mul(2, 3) == 6 })
+        return true
+      }
+    `),
+    builtinUnaryFields,
+  );
+  const progB = parse(
+    tokenize(`
+      // renamed helper + changed unrelated mul
+      sum = (a: number, b: number): number => { return a + b }
+      mul = (x: number, y: number): number => { return x * y * 10 }
+      testAddition = () => {
+        res = sum(2, 3)
+        assert({ condition: res == 5 })
+        return true
+      }
+      testMul = () => {
+        assert({ condition: mul(2, 3) == 60 })
+        return true
+      }
+    `),
+    builtinUnaryFields,
+  );
+
+  assertEquals(
+    normalizeFunctionClosure(progA, "testAdd"),
+    normalizeFunctionClosure(progB, "testAddition"),
+  );
+  assertEquals(
+    await hashFunctionClosure(progA, "testAdd"),
+    await hashFunctionClosure(progB, "testAddition"),
+  );
+  assertNotEquals(
+    await hashFunctionClosure(progA, "testMul"),
+    await hashFunctionClosure(progB, "testMul"),
+  );
+  assertNotEquals(
+    await hashFunctionClosure(progA, "testAdd", "v1"),
+    await hashFunctionClosure(progA, "testAdd", "v2"),
+  );
 });

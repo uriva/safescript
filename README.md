@@ -805,13 +805,24 @@ testCreateDocument = () => {
 }
 ```
 
-`safescript test` runs all zero-input functions and reports pass/fail:
+`safescript test` runs all zero-input functions and reports pass/fail. Tests
+whose static signature has zero external effects (pure functions, or functions
+whose side effects are mocked with `override`) are cached per-function in
+`.safescript/test-cache.json` by the SHA-256 hash of their normalized transitive
+call graph, so unchanged deterministic tests are skipped on subsequent runs:
 
 ```sh
 safescript test tests/create-document-test.ss
 # ok  testCreateDocument
 # 1/1 passed
+
+safescript test tests/create-document-test.ss
+# ok  testCreateDocument (cached)
+# 1/1 passed (1 cached)
 ```
+
+Pass `--no-cache` to force a fresh run, or `--cache-file <path>` to store the
+cache at a custom path.
 
 For static analysis assertions, use the programmatic API:
 
@@ -879,7 +890,7 @@ safescript check [--syntax-only] <file.ss> [more.ss...]
 safescript signature <file.ss> [fn]
 safescript transpile-ts <file.ss> [fn]
 safescript transpile-py <file.ss> [fn]
-safescript test <file.ss>
+safescript test [--no-cache] [--cache-file <path>] [file.ss]
 safescript skill <file.ss>
 ```
 
@@ -892,7 +903,7 @@ safescript run script.ss greet --args '{"name":"World"}'
 
 ### Testing
 
-`safescript test <file.ss>` runs every zero-input function and reports
+`safescript test [--no-cache] [--cache-file <path>] [file.ss]` runs every zero-input function and reports
 pass/fail. Use `assert` and `override` to mock side effects — no TypeScript
 wrapper needed:
 
@@ -910,7 +921,8 @@ testCreateDocument = () => {
 }
 ```
 
-Run with: `safescript test tests/some-test.ss`
+Run with: `safescript test tests/some-test.ss` (pass `--no-cache` to bypass
+`.safescript/test-cache.json`, or `--cache-file <path>` for a custom location).
 
 ### Generating documentation
 

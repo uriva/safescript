@@ -1,8 +1,10 @@
+import denoConfig from "./deno.json" with { type: "json" };
 import {
   builtinRegistry,
   builtinUnaryFields,
   bundleProgram,
   computeSignature,
+  hashFunctionClosure,
   interpret,
   parse,
   resolveImports,
@@ -29,7 +31,7 @@ Commands:
   signature <file.ss> [function]                         Print the program signature
   transpile-ts <file.ss> [function]                      Transpile to TypeScript
   transpile-py <file.ss> [function]                      Transpile to Python
-  test [file.ss]                                         Run zero-input functions as tests
+  test [--no-cache] [--cache-file <path>] [file.ss]      Run zero-input functions as tests
   skill <file.ss>                                        Generate SKILL.md from doc() annotations
 
 Examples:
@@ -81,6 +83,84 @@ const readFile = async (path: string): Promise<string> => {
     } catch (e) {
       throw new Error(`Cannot read file '${path}': ${(e as Error).message}`);
     }
+  }
+};
+
+const writeFileEnsuringDir = async (
+  path: string,
+  content: string,
+): Promise<void> => {
+  const slashIdx = path.lastIndexOf("/");
+  const parentDir = slashIdx > 0 ? path.slice(0, slashIdx) : "";
+  try {
+    if (parentDir) await Deno.mkdir(parentDir, { recursive: true });
+    await Deno.writeTextFile(path, content);
+  } catch {
+    try {
+      const { mkdirSync, writeFileSync } = await import("node:fs");
+      if (parentDir) mkdirSync(parentDir, { recursive: true });
+      writeFileSync(path, content, "utf-8");
+    } catch {
+      // Ignore write errors (e.g. read-only FS or missing --allow-write)
+    }
+  }
+};
+
+const DEFAULT_TEST_CACHE_PATH = ".safescript/test-cache.json";
+const TEST_CACHE_FORMAT_VERSION = 1;
+const TEST_CACHE_SALT =
+  `safescript-test-v${TEST_CACHE_FORMAT_VERSION}:${denoConfig.version}`;
+
+const loadTestCache = async (cachePath: string): Promise<Set<string>> => {
+  try {
+    const raw = await readFile(cachePath);
+    const parsed = JSON.parse(raw) as {
+      version?: unknown;
+      safescript?: unknown;
+      passed?: unknown;
+    };
+    if (
+      parsed.version !== TEST_CACHE_FORMAT_VERSION ||
+      parsed.safescript !== denoConfig.version ||
+      !Array.isArray(parsed.passed)
+    ) {
+      return new Set();
+    }
+    return new Set(
+      parsed.passed.filter((x): x is string => typeof x === "string"),
+    );
+  } catch {
+    return new Set();
+  }
+};
+
+const saveTestCache = async (
+  cachePath: string,
+  passed: ReadonlySet<string>,
+): Promise<void> => {
+  const payload = {
+    version: TEST_CACHE_FORMAT_VERSION,
+    safescript: denoConfig.version,
+    passed: [...passed].sort(),
+  };
+  await writeFileEnsuringDir(cachePath, `${JSON.stringify(payload, null, 2)}\n`);
+};
+
+const isDeterministicTest = (
+  program: Program,
+  fnName: string,
+  registry: ReadonlyMap<string, OpEntry>,
+): boolean => {
+  try {
+    const sig = computeSignature(program, fnName, registry);
+    return (
+      sig.hosts.size === 0 &&
+      sig.envReads.size === 0 &&
+      sig.effects.size === 0 &&
+      sig.diskBytes === 0
+    );
+  } catch {
+    return false;
   }
 };
 
@@ -140,7 +220,11 @@ const loadCliProgram = async (
 const discoverTestFiles = async (dir: string): Promise<string[]> => {
   const entries: string[] = [];
   for await (const entry of Deno.readDir(dir)) {
-    if (entry.name === ".git" || entry.name === "node_modules") continue;
+    if (
+      entry.name === ".git" ||
+      entry.name === "node_modules" ||
+      entry.name === ".safescript"
+    ) continue;
     const path = `${dir}/${entry.name}`;
     if (entry.isDirectory) {
       entries.push(...await discoverTestFiles(path));
@@ -275,9 +359,53 @@ const handleTranspile = async (args: string[], lang: "ts" | "py") => {
   console.log(code);
 };
 
+type TestCliArgs = {
+  readonly filePath: string | null;
+  readonly noCache: boolean;
+  readonly cacheFile: string;
+};
+
+const parseTestCliArgs = (
+  args: readonly string[],
+  idx = 0,
+  acc: TestCliArgs = {
+    filePath: null,
+    noCache: false,
+    cacheFile: DEFAULT_TEST_CACHE_PATH,
+  },
+): TestCliArgs => {
+  if (idx >= args.length) return acc;
+  const arg = args[idx];
+  if (arg === "--no-cache") {
+    return parseTestCliArgs(args, idx + 1, { ...acc, noCache: true });
+  }
+  if (arg === "--cache-file") {
+    if (idx + 1 >= args.length) {
+      console.error("Error: --cache-file requires a path argument");
+      process.exit(1);
+    }
+    return parseTestCliArgs(args, idx + 2, { ...acc, cacheFile: args[idx + 1] });
+  }
+  if (arg.startsWith("-")) {
+    console.error(`Error: Unknown option for test: ${arg}`);
+    process.exit(1);
+  }
+  if (acc.filePath === null) {
+    return parseTestCliArgs(args, idx + 1, { ...acc, filePath: arg });
+  }
+  console.error(`Error: Unexpected argument: ${arg}`);
+  process.exit(1);
+};
+
 const runTestFile = async (
   filePath: string,
-): Promise<{ passed: number; failed: number }> => {
+  cache: Set<string> | null,
+): Promise<{
+  readonly passed: number;
+  readonly failed: number;
+  readonly cached: number;
+  readonly cacheUpdated: boolean;
+}> => {
   const sourcePath = absolutizePath(filePath);
   const { ownFunctions, program, registry } = await loadCliProgram(sourcePath);
   const userFns = ownFunctions.filter(isUserNamedFn);
@@ -297,54 +425,90 @@ const runTestFile = async (
     process.exit(1);
   }
 
-  const outcomes = await tests.reduce<Promise<readonly boolean[]>>(
+  type Outcome = {
+    readonly ok: boolean;
+    readonly cached: boolean;
+    readonly addedToCache: boolean;
+  };
+
+  const outcomes = await tests.reduce<Promise<readonly Outcome[]>>(
     async (accPromise, fn) => {
       const acc = await accPromise;
+      const cacheKey = cache && isDeterministicTest(program, fn.name, registry)
+        ? await hashFunctionClosure(program, fn.name, TEST_CACHE_SALT)
+        : null;
+
+      if (cache && cacheKey && cache.has(cacheKey)) {
+        console.log(`ok  ${fn.name} (cached)`);
+        return [...acc, { ok: true, cached: true, addedToCache: false }];
+      }
+
       try {
         await interpret(program, fn.name, {}, ctx, registry, sourcePath);
+        if (cache && cacheKey) cache.add(cacheKey);
         console.log(`ok  ${fn.name}`);
-        return [...acc, true];
+        return [
+          ...acc,
+          { ok: true, cached: false, addedToCache: Boolean(cache && cacheKey) },
+        ];
       } catch (e) {
         console.log(`FAIL  ${fn.name}  ${(e as Error).message}`);
-        return [...acc, false];
+        return [...acc, { ok: false, cached: false, addedToCache: false }];
       }
     },
     Promise.resolve([]),
   );
 
-  const passed = outcomes.filter(Boolean).length;
-  return { passed, failed: outcomes.length - passed };
+  const passed = outcomes.filter((o) => o.ok).length;
+  const cached = outcomes.filter((o) => o.cached).length;
+  const cacheUpdated = outcomes.some((o) => o.addedToCache);
+  return { passed, failed: outcomes.length - passed, cached, cacheUpdated };
 };
 
 const handleTest = async (args: string[]) => {
-  if (args.length > 1) {
-    console.error(`Error: Unexpected argument: ${args[1]}`);
-    process.exit(1);
-  }
-
-  const files = args[0] ? [args[0]] : await discoverTestFiles(Deno.cwd());
+  const parsed = parseTestCliArgs(args);
+  const files = parsed.filePath
+    ? [parsed.filePath]
+    : await discoverTestFiles(Deno.cwd());
 
   if (files.length === 0) {
     console.error("Error: No .ss test files found under tests/");
     process.exit(1);
   }
 
+  const cachePath = absolutizePath(parsed.cacheFile);
+  const cache = parsed.noCache ? null : await loadTestCache(cachePath);
+
   const totals = await files.reduce<
-    Promise<{ passed: number; failed: number }>
+    Promise<{
+      readonly passed: number;
+      readonly failed: number;
+      readonly cached: number;
+      readonly cacheUpdated: boolean;
+    }>
   >(
     async (accPromise, file) => {
       const acc = await accPromise;
-      if (!args[0]) console.log(`\n${relativePath(absolutizePath(file))}`);
-      const result = await runTestFile(file);
+      if (!parsed.filePath) console.log(`\n${relativePath(absolutizePath(file))}`);
+      const result = await runTestFile(file, cache);
       return {
         passed: acc.passed + result.passed,
         failed: acc.failed + result.failed,
+        cached: acc.cached + result.cached,
+        cacheUpdated: acc.cacheUpdated || result.cacheUpdated,
       };
     },
-    Promise.resolve({ passed: 0, failed: 0 }),
+    Promise.resolve({ passed: 0, failed: 0, cached: 0, cacheUpdated: false }),
   );
 
-  console.log(`\n${totals.passed}/${totals.passed + totals.failed} passed`);
+  if (cache && totals.cacheUpdated) {
+    await saveTestCache(cachePath, cache);
+  }
+
+  const cachedSuffix = totals.cached > 0 ? ` (${totals.cached} cached)` : "";
+  console.log(
+    `\n${totals.passed}/${totals.passed + totals.failed} passed${cachedSuffix}`,
+  );
   process.exit(totals.failed > 0 ? 1 : 0);
 };
 

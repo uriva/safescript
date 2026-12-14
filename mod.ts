@@ -141,7 +141,12 @@ export {
   zero,
 } from "./src/lang/complexity.ts";
 export type { ComplexityExpr, ComplexityTerm } from "./src/lang/complexity.ts";
-export { hashProgram, normalize } from "./src/lang/normalize.ts";
+export {
+  hashFunctionClosure,
+  hashProgram,
+  normalize,
+  normalizeFunctionClosure,
+} from "./src/lang/normalize.ts";
 export { resolveImports } from "./src/lang/resolve.ts";
 export type { FetchSource } from "./src/lang/resolve.ts";
 export type {

@@ -1,4 +1,5 @@
 node_modules/
+.safescript/
 site/.next/
 site/node_modules/
 site/deno.lock

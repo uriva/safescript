@@ -312,10 +312,13 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
 
 ## 5. Testing (`override`), Imports, Signatures & Hosting
 
-- **Mocking ops or functions with `override`:**
+- **Mocking ops or functions with `override` & cached test runs:**
   `override(targetFn, { httpRequest: mockHttp })` returns a rewritten DAG where
   `httpRequest` (even inside transitive callees) is replaced by `mockHttp`. Run
-  zero-arg test functions with `safescript test file.ss`.
+  zero-arg test functions with `safescript test [file.ss]` (`--no-cache`,
+  `--cache-file <path>`). Passing deterministic tests (zero hosts, zero
+  `envReads`, zero effects) are cached per-test in
+  `.safescript/test-cache.json` by normalized transitive closure hash.
 - **Local multi-file imports (`bundleProgram`):**
   `import { helper, defaultLimit } from "./shared.ss"` bundles local `.ss`
   modules with collision-safe module isolation and imported top-level bindings.

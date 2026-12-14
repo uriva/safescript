@@ -252,7 +252,7 @@ export const aesEncrypt = op({
     ciphertext: z.string(),
     iv: z.string(),
   }),
-  tags: ["crypto"],
+  tags: ["crypto", "random"],
   resources: { memoryBytes: 65536, runtimeMs: 10, diskBytes: 0 },
   run: async ({ plaintext, key }) => {
     const cryptoKey = await crypto.subtle.importKey(

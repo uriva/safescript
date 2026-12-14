@@ -52,7 +52,7 @@ export const SiteHeader = ({
           rel="noopener noreferrer"
           className="rounded-none px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:text-emerald-400"
         >
-          SafeApp &nearr;
+          SafeApp ↗
         </a>
         <a
           href="https://github.com/uriva/safescript"

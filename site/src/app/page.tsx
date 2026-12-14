@@ -146,7 +146,7 @@ const HeroSection = ({ version }: { version?: string }) => (
             rel="noopener noreferrer"
             className="inline-flex h-11 items-center gap-2 rounded-none border border-border bg-background px-6 font-mono text-sm transition-colors hover:bg-muted"
           >
-            SafeApp Platform &nearr;
+            SafeApp Platform ↗
           </a>
           <a
             href="https://github.com/uriva/safescript"
@@ -1663,7 +1663,7 @@ const SafeAppSection = () => (
               rel="noopener noreferrer"
               className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500 bg-emerald-500 px-5 font-mono text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
             >
-              Try SafeApp without signing in &nearr;
+              Try SafeApp without signing in ↗
             </a>
             <a
               href="https://app.safescript.cc/llms.txt"

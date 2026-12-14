@@ -11,7 +11,7 @@ import type {
   Value,
 } from "./ast.ts";
 
-type UserFnMeta = {
+export type UserFnMeta = {
   readonly names: readonly string[];
   readonly hasDefaults: boolean;
 };
@@ -95,7 +95,9 @@ export const validateUserIdentifier = (
 ): void => {
   const at = loc ? ` at ${loc.line}:${loc.col}` : "";
   if (
-    allowCompilerInternal && (name === "__ret" || /^__lambda_\d+$/.test(name))
+    allowCompilerInternal &&
+    (name === "__ret" || /^__lambda_\d+$/.test(name) ||
+      /^__void_\d+$/.test(name))
   ) {
     return;
   }
@@ -121,6 +123,10 @@ type ParserState = {
   readonly unaryFields: ReadonlyMap<string, string>;
   readonly userFns: ReadonlyMap<string, UserFnMeta>;
   readonly typeAliases: Map<string, TypeExpr>;
+  // Top-level pure value bindings (`name = expr`), evaluated in topological
+  // order so declarations are order-independent. Function parameters shadow
+  // bindings of the same name.
+  consts: Map<string, Value>;
   // Names that refer to runtime values inside the current fn body — params
   // and assignments. Tracked so `localName(args)` can be parsed as a Dag
   // application (`dag_call` with a reference fn) instead of a builtin op.
@@ -161,6 +167,20 @@ const advance = (s: ParserState): Token => {
   const tok = s.tokens[s.pos];
   s.pos++;
   return tok;
+};
+
+const isIdentLike = (kind: TokenKind): boolean =>
+  kind === "ident" || kind === "from" || kind === "as" || kind === "perms" ||
+  kind === "hash";
+
+const expectIdent = (s: ParserState): Token => {
+  const tok = peek(s);
+  if (!isIdentLike(tok.kind)) {
+    throw new Error(
+      `Expected 'ident' but got '${tok.kind}' ("${tok.value}") at ${tok.line}:${tok.col}. Check syntax reference: safescript/safescript-language-reference.`,
+    );
+  }
+  return advance(s);
 };
 
 const expect = (s: ParserState, kind: TokenKind): Token => {
@@ -255,13 +275,100 @@ const parseLiteralValue = (s: ParserState): DefaultValue => {
   );
 };
 
+const resolveConstExpr = (
+  name: string,
+  rawConsts: ReadonlyMap<string, Value>,
+  resolved: Map<string, Value>,
+  visiting: Set<string>,
+  externalConsts?: ReadonlyMap<string, Value>,
+): Value => {
+  const cached = resolved.get(name);
+  if (cached !== undefined) return cached;
+  if (visiting.has(name)) {
+    throw new Error(`Circular top-level binding detected involving '${name}'`);
+  }
+  const raw = rawConsts.get(name);
+  if (raw === undefined) {
+    throw new Error(`Unknown constant '${name}'`);
+  }
+  visiting.add(name);
+  const inlineValue = (v: Value): Value => {
+    switch (v.kind) {
+      case "string":
+      case "number":
+      case "boolean":
+      case "null":
+      case "undefined":
+        return v;
+      case "reference":
+        if (rawConsts.has(v.name)) {
+          return resolveConstExpr(
+            v.name,
+            rawConsts,
+            resolved,
+            visiting,
+            externalConsts,
+          );
+        }
+        if (externalConsts?.has(v.name)) {
+          return externalConsts.get(v.name)!;
+        }
+        throw new Error(
+          `Top-level binding '${name}' must be a pure constant expression (cannot reference '${v.name}')`,
+        );
+      case "array":
+        return { kind: "array", elements: v.elements.map(inlineValue) };
+      case "object":
+        return {
+          kind: "object",
+          fields: v.fields.map((f) => ({
+            key: f.key,
+            value: inlineValue(f.value),
+          })),
+        };
+      case "dot_access":
+        return { ...v, base: inlineValue(v.base) };
+      case "index_access":
+        return {
+          ...v,
+          base: inlineValue(v.base),
+          index: inlineValue(v.index),
+        };
+      case "unary_op":
+        return { kind: "unary_op", op: v.op, operand: inlineValue(v.operand) };
+      case "binary_op":
+        return {
+          kind: "binary_op",
+          op: v.op,
+          left: inlineValue(v.left),
+          right: inlineValue(v.right),
+        };
+      case "ternary":
+        return {
+          kind: "ternary",
+          condition: inlineValue(v.condition),
+          then: inlineValue(v.then),
+          else: inlineValue(v.else),
+        };
+      default:
+        throw new Error(
+          `Top-level binding '${name}' must be a pure constant expression (no calls or lambdas)`,
+        );
+    }
+  };
+  const result = inlineValue(raw);
+  visiting.delete(name);
+  resolved.set(name, result);
+  return result;
+};
+
 const parseParams = (s: ParserState): readonly Param[] => {
   expect(s, "(");
   const params: Param[] = [];
   const seen = new Set<string>();
   while (peek(s).kind !== ")") {
     if (params.length > 0) expect(s, ",");
-    const nameTok = expect(s, "ident");
+    const nameTok = expectIdent(s);
     const name = nameTok.value;
     validateUserIdentifier(name, "parameter", nameTok);
     if (seen.has(name)) {
@@ -429,6 +536,7 @@ const parseCallArgsList = (s: ParserState): Value[] => {
     args.push(parseExpr(s));
     while (peek(s).kind === ",") {
       advance(s);
+      if (peek(s).kind === ")") break;
       args.push(parseExpr(s));
     }
   }
@@ -458,6 +566,82 @@ const parseMethodOrNamespaceCall = (
       op: "objectKeys",
       args: [{ key: "obj", value: args[0] }],
     };
+  }
+  if (
+    base.kind === "reference" && base.name === "Object" && field === "entries"
+  ) {
+    const args = parseCallArgsList(s);
+    if (args.length !== 1) {
+      throw new Error(
+        `Object.entries expects 1 argument, got ${args.length} at ${line}:${col}`,
+      );
+    }
+    return {
+      kind: "call",
+      op: "objectEntries",
+      args: [{ key: "obj", value: args[0] }],
+    };
+  }
+  if (
+    base.kind === "reference" && base.name === "Array" && field === "isArray"
+  ) {
+    const args = parseCallArgsList(s);
+    if (args.length !== 1) {
+      throw new Error(
+        `Array.isArray expects 1 argument, got ${args.length} at ${line}:${col}`,
+      );
+    }
+    return {
+      kind: "binary_op",
+      op: "==",
+      left: {
+        kind: "call",
+        op: "typeOf",
+        args: [{ key: "value", value: args[0] }],
+      },
+      right: { kind: "string", value: "array" },
+    };
+  }
+  if (base.kind === "reference" && base.name === "Math") {
+    const unaryMath: Record<string, string> = {
+      floor: "mathFloor",
+      ceil: "mathCeil",
+      round: "mathRound",
+      abs: "mathAbs",
+    };
+    const binaryMath: Record<string, string> = {
+      min: "mathMin",
+      max: "mathMax",
+    };
+    if (Object.hasOwn(unaryMath, field)) {
+      const args = parseCallArgsList(s);
+      if (args.length !== 1) {
+        throw new Error(
+          `Math.${field} expects 1 argument, got ${args.length} at ${line}:${col}`,
+        );
+      }
+      return {
+        kind: "call",
+        op: unaryMath[field],
+        args: [{ key: "value", value: args[0] }],
+      };
+    }
+    if (Object.hasOwn(binaryMath, field)) {
+      const args = parseCallArgsList(s);
+      if (args.length !== 2) {
+        throw new Error(
+          `Math.${field} expects 2 arguments, got ${args.length} at ${line}:${col}`,
+        );
+      }
+      return {
+        kind: "call",
+        op: binaryMath[field],
+        args: [
+          { key: "a", value: args[0] },
+          { key: "b", value: args[1] },
+        ],
+      };
+    }
   }
   if (base.kind === "reference" && base.name === "JSON") {
     if (field === "parse") {
@@ -620,8 +804,21 @@ const parseMethodOrNamespaceCall = (
 
 const parsePostfix = (s: ParserState): Value => {
   let base = parsePrimary(s);
-  while (peek(s).kind === "." || peek(s).kind === "[") {
-    if (peek(s).kind === ".") {
+  while (
+    peek(s).kind === "." || peek(s).kind === "?." || peek(s).kind === "["
+  ) {
+    if (peek(s).kind === "?.") {
+      advance(s);
+      if (peek(s).kind === "[") {
+        advance(s);
+        const index = parseExpr(s);
+        expect(s, "]");
+        base = { kind: "index_access", base, index, optional: true };
+      } else {
+        const field = expectFieldName(s);
+        base = { kind: "dot_access", base, field, optional: true };
+      }
+    } else if (peek(s).kind === ".") {
       const dotTok = advance(s);
       const field = expectFieldName(s);
       if (peek(s).kind === "(") {
@@ -667,7 +864,10 @@ const parseObjectFields = (
   expect(s, "{");
   const fields: Array<{ key: string; value: Value }> = [];
   while (peek(s).kind !== "}") {
-    if (fields.length > 0) expect(s, ",");
+    if (fields.length > 0) {
+      expect(s, ",");
+      if (peek(s).kind === "}") break;
+    }
     const keyTok = peek(s);
     const key = keyTok.kind === "string"
       ? advance(s).value
@@ -682,8 +882,13 @@ const parseObjectFields = (
       fields.push({ key, value: parseExpr(s) });
     } else {
       validateUserIdentifier(key, "reference", keyTok);
-      recordLambdaCapture(s, key, keyTok.line, keyTok.col);
-      fields.push({ key, value: { kind: "reference", name: key } });
+      const constant = !s.locals.has(key) ? s.consts.get(key) : undefined;
+      if (constant !== undefined) {
+        fields.push({ key, value: constant });
+      } else {
+        recordLambdaCapture(s, key, keyTok.line, keyTok.col);
+        fields.push({ key, value: { kind: "reference", name: key } });
+      }
     }
   }
   expect(s, "}");
@@ -729,8 +934,13 @@ const parseObjectLiteral = (s: ParserState): Value => {
       currentFields.push({ key, value: parseExpr(s) });
     } else {
       validateUserIdentifier(key, "reference", keyTok);
-      recordLambdaCapture(s, key, keyTok.line, keyTok.col);
-      currentFields.push({ key, value: { kind: "reference", name: key } });
+      const constant = !s.locals.has(key) ? s.consts.get(key) : undefined;
+      if (constant !== undefined) {
+        currentFields.push({ key, value: constant });
+      } else {
+        recordLambdaCapture(s, key, keyTok.line, keyTok.col);
+        currentFields.push({ key, value: { kind: "reference", name: key } });
+      }
     }
   }
   expect(s, "}");
@@ -956,7 +1166,7 @@ const parseNormalCallArgs = (
 
 const isArrowFunctionStart = (s: ParserState): boolean => {
   const tok = peek(s);
-  if (tok.kind === "ident" && s.tokens[s.pos + 1]?.kind === "=>") {
+  if (isIdentLike(tok.kind) && s.tokens[s.pos + 1]?.kind === "=>") {
     return true;
   }
   if (tok.kind !== "(") return false;
@@ -994,7 +1204,7 @@ const parseLambda = (s: ParserState): Value => {
   s.currentCaptures = canCapture ? myCaptures : null;
 
   let params: readonly Param[];
-  if (peek(s).kind === "ident" && s.tokens[s.pos + 1]?.kind === "=>") {
+  if (isIdentLike(peek(s).kind) && s.tokens[s.pos + 1]?.kind === "=>") {
     const paramTok = advance(s);
     const paramName = paramTok.value;
     validateUserIdentifier(paramName, "parameter", paramTok);
@@ -1504,10 +1714,88 @@ const parsePrimary = (s: ParserState): Value => {
       ? { kind: "reduce", fn, initial, array, captures }
       : { kind: "reduce", fn, initial, array };
   }
-  if (tok.kind === "ident") {
+  if (isIdentLike(tok.kind)) {
     advance(s);
+    const constant = !s.locals.has(tok.value)
+      ? s.consts.get(tok.value)
+      : undefined;
+    if (constant !== undefined) {
+      return constant;
+    }
     // Function call: either a user-declared function or a builtin op.
     if (peek(s).kind === "(") {
+      // Higher-order array sugar: some/every/find/flatMap(fn, array)
+      if (
+        (tok.value === "some" || tok.value === "every" ||
+          tok.value === "find" || tok.value === "flatMap") &&
+        !s.userFns.has(tok.value) &&
+        !s.locals.has(tok.value)
+      ) {
+        advance(s); // consume '('
+        const { fn, captures } = parseHofFnExpr(s);
+        expect(s, ",");
+        const array = parseExpr(s);
+        expect(s, ")");
+        if (tok.value === "flatMap") {
+          const mapped: Value = captures
+            ? { kind: "map", fn, array, captures }
+            : { kind: "map", fn, array };
+          return {
+            kind: "call",
+            op: "arrayConcat",
+            args: [{ key: "parts", value: mapped }],
+          };
+        }
+        if (tok.value === "every") {
+          const mapped: Value = captures
+            ? { kind: "map", fn, array, captures }
+            : { kind: "map", fn, array };
+          const andLambda = `__lambda_${s.lambdaCounter++}`;
+          s.lambdas.push({
+            name: andLambda,
+            params: [
+              { name: "acc", type: { kind: "primitive", name: "boolean" } },
+              { name: "el", type: { kind: "primitive", name: "inferred" } },
+            ],
+            body: [],
+            returnValue: {
+              kind: "ternary",
+              condition: { kind: "reference", name: "acc" },
+              then: {
+                kind: "ternary",
+                condition: { kind: "reference", name: "el" },
+                then: { kind: "boolean", value: true },
+                else: { kind: "boolean", value: false },
+              },
+              else: { kind: "boolean", value: false },
+            },
+            returnType: { kind: "primitive", name: "boolean" },
+          });
+          return {
+            kind: "reduce",
+            fn: { kind: "reference", name: andLambda },
+            initial: { kind: "boolean", value: true },
+            array: mapped,
+          };
+        }
+        const filtered: Value = captures
+          ? { kind: "filter", fn, array, captures }
+          : { kind: "filter", fn, array };
+        if (tok.value === "find") {
+          return {
+            kind: "index_access",
+            base: filtered,
+            index: { kind: "number", value: 0 },
+          };
+        }
+        // some
+        return {
+          kind: "binary_op",
+          op: ">",
+          left: { kind: "dot_access", base: filtered, field: "length" },
+          right: { kind: "number", value: 0 },
+        };
+      }
       // override(target, { key: replName, ... }) — special form, parsed
       // before generic call dispatch so the second arg's `{...}` is treated
       // as a replacement map of identifiers (not arbitrary value exprs).
@@ -1710,7 +1998,8 @@ const parsePrimary = (s: ParserState): Value => {
     }
     if (
       !(
-        (tok.value === "Object" || tok.value === "JSON") &&
+        (tok.value === "Object" || tok.value === "JSON" ||
+          tok.value === "Math" || tok.value === "Array") &&
         peek(s).kind === "."
       )
     ) {
@@ -1802,7 +2091,11 @@ const parseStatement = (s: ParserState): Statement | null => {
     s.localLambdaFns = mergedLambdas;
     return { kind: "if_else", condition, then, else: elseBody };
   }
-  if (tok.kind !== "ident") {
+  if (tok.kind === "map") {
+    const value = parsePrimary(s);
+    return { kind: "assignment", name: `__void_${s.lambdaCounter++}`, value };
+  }
+  if (!isIdentLike(tok.kind)) {
     throw new Error(
       `Expected identifier or 'return' at ${tok.line}:${tok.col}, got '${tok.kind}'`,
     );
@@ -1906,6 +2199,7 @@ const parseImportDecl = (s: ParserState): ImportDecl => {
     names.push(firstTok.value);
     while (peek(s).kind === ",") {
       advance(s);
+      if (peek(s).kind === "}") break;
       const nextTok = expect(s, "ident");
       validateUserIdentifier(nextTok.value, "import", nextTok);
       names.push(nextTok.value);
@@ -2080,10 +2374,10 @@ const parseFnDef = (s: ParserState): FnDef => {
   let usedFunctionKeyword = false;
   if (peek(s).kind === "function") {
     advance(s);
-    nameTok = expect(s, "ident");
+    nameTok = expectIdent(s);
     usedFunctionKeyword = true;
   } else {
-    nameTok = expect(s, "ident");
+    nameTok = expectIdent(s);
     expect(s, "=");
     if (peek(s).kind === "function") {
       advance(s);
@@ -2092,6 +2386,11 @@ const parseFnDef = (s: ParserState): FnDef => {
   }
   const name = nameTok.value;
   validateUserIdentifier(name, "function", nameTok);
+  if (s.consts.has(name)) {
+    throw new Error(
+      `Function '${name}' collides with a module constant at ${nameTok.line}:${nameTok.col}`,
+    );
+  }
   const params = parseParams(s);
   const returnType = peek(s).kind === ":" ? (advance(s), parseType(s)) : null;
   if (peek(s).kind === "=>") {
@@ -2251,10 +2550,16 @@ const checkFnCallCycles = (functions: readonly FnDef[]): void => {
 
 const collectImportedFunctions = (
   imports: readonly ImportDecl[],
+  externalFns?: ReadonlyMap<string, UserFnMeta>,
 ): ReadonlyMap<string, UserFnMeta> =>
   new Map(
     imports.flatMap(({ names }) =>
-      names.map((name) => [name, { names: [], hasDefaults: false }] as const)
+      names.map((name) =>
+        [
+          name,
+          externalFns?.get(name) ?? { names: [], hasDefaults: false },
+        ] as const
+      )
     ),
   );
 
@@ -2263,9 +2568,10 @@ const collectImportedFunctions = (
 const collectUserFunctions = (
   tokens: readonly Token[],
   imports: readonly ImportDecl[],
+  externalFns?: ReadonlyMap<string, UserFnMeta>,
 ): ReadonlyMap<string, UserFnMeta> => {
   const fns = new Map<string, UserFnMeta>(
-    collectImportedFunctions(imports),
+    collectImportedFunctions(imports, externalFns),
   );
   let i = 0;
   // Skip imports
@@ -2320,20 +2626,21 @@ const collectUserFunctions = (
     let paramStartIndex = -1;
 
     if (
-      tokens[i].kind === "function" && tokens[i + 1]?.kind === "ident" &&
+      tokens[i].kind === "function" && isIdentLike(tokens[i + 1]?.kind) &&
       tokens[i + 2]?.kind === "("
     ) {
       name = tokens[i + 1].value;
       paramStartIndex = i + 3;
     } else if (
-      tokens[i].kind === "ident" &&
+      isIdentLike(tokens[i].kind) &&
       tokens[i + 1]?.kind === "=" &&
-      tokens[i + 2]?.kind === "("
+      tokens[i + 2]?.kind === "(" &&
+      isTopLevelArrowFn(tokens, i + 3)
     ) {
       name = tokens[i].value;
       paramStartIndex = i + 3;
     } else if (
-      tokens[i].kind === "ident" &&
+      isIdentLike(tokens[i].kind) &&
       tokens[i + 1]?.kind === "=" &&
       tokens[i + 2]?.kind === "function" &&
       tokens[i + 3]?.kind === "("
@@ -2358,7 +2665,7 @@ const collectUserFunctions = (
         depth--;
       } else if (depth === 1 && tok.kind === "," && !expectName) {
         expectName = true;
-      } else if (depth === 1 && expectName && tok.kind === "ident") {
+      } else if (depth === 1 && expectName && isIdentLike(tok.kind)) {
         params.push(tok.value);
         expectName = false;
       } else if (depth === 1 && tok.kind === "=" && !expectName) {
@@ -2372,6 +2679,41 @@ const collectUserFunctions = (
   return fns;
 };
 
+const isTopLevelArrowFn = (
+  tokens: readonly Token[],
+  paramStartIndex: number,
+): boolean => {
+  let j = paramStartIndex;
+  let depth = 1;
+  while (j < tokens.length && depth > 0) {
+    const k = tokens[j].kind;
+    if (k === "(" || k === "{" || k === "[") depth++;
+    else if (k === ")" || k === "}" || k === "]") depth--;
+    j++;
+  }
+  if (depth !== 0) return false;
+  if (tokens[j]?.kind === "=>" || tokens[j]?.kind === "{") return true;
+  if (tokens[j]?.kind === ":") {
+    j++;
+    let typeDepth = 0;
+    while (j < tokens.length && tokens[j].kind !== "eof") {
+      const k = tokens[j].kind;
+      if (k === "{" || k === "(" || k === "[") {
+        typeDepth++;
+      } else if (k === "}" || k === ")" || k === "]") {
+        if (typeDepth === 0) return false;
+        typeDepth--;
+      } else if (typeDepth === 0 && k === "=>") {
+        return true;
+      } else if (typeDepth === 0 && (k === ";" || k === "=")) {
+        return false;
+      }
+      j++;
+    }
+  }
+  return false;
+};
+
 const valueToTargetString = (v: Value): string | undefined => {
   if (v.kind === "reference") return v.name;
   if (v.kind === "dot_access") {
@@ -2379,6 +2721,126 @@ const valueToTargetString = (v: Value): string | undefined => {
     return baseStr ? `${baseStr}.${v.field}` : undefined;
   }
   return undefined;
+};
+
+const collectTopLevelConsts = (
+  tokens: readonly Token[],
+  userFns: ReadonlyMap<string, UserFnMeta>,
+  typeAliases: Map<string, TypeExpr>,
+  unaryFields: ReadonlyMap<string, string>,
+  externalConsts?: ReadonlyMap<string, Value>,
+): {
+  readonly consts: Map<string, Value>;
+  readonly spans: ReadonlyMap<number, number>;
+} => {
+  const rawConsts = new Map<string, Value>();
+  const spans = new Map<number, number>();
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  for (let i = 0; i < tokens.length && tokens[i].kind !== "eof"; i++) {
+    const k = tokens[i].kind;
+    if (k === "{") {
+      braceDepth++;
+      continue;
+    }
+    if (k === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+    if (k === "(") {
+      parenDepth++;
+      continue;
+    }
+    if (k === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (k === "[") {
+      bracketDepth++;
+      continue;
+    }
+    if (k === "]") {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      continue;
+    }
+    if (braceDepth !== 0 || parenDepth !== 0 || bracketDepth !== 0) continue;
+    if (
+      k === "ident" &&
+      tokens[i].value === "type" &&
+      tokens[i + 1]?.kind === "ident" &&
+      tokens[i + 2]?.kind === "="
+    ) {
+      const tempState: ParserState = {
+        tokens,
+        pos: i + 3,
+        depth: 0,
+        unaryFields,
+        userFns: new Map(),
+        typeAliases,
+        consts: new Map(),
+        params: new Set(),
+        locals: new Set(),
+        localLambdaFns: new Map(),
+        capturedOuterLocals: new Set(),
+        allowLambdaCapture: false,
+        currentCaptures: null,
+        lambdaCaptures: new Map(),
+        lambdas: [],
+        lambdaCounter: 0,
+      };
+      parseType(tempState);
+      i = tempState.pos - 1;
+      continue;
+    }
+    if (isIdentLike(k) && tokens[i + 1]?.kind === "=") {
+      const nameTok = tokens[i];
+      const name = nameTok.value;
+      if (
+        tokens[i + 2]?.kind === "function" ||
+        (tokens[i + 2]?.kind === "(" && isTopLevelArrowFn(tokens, i + 3))
+      ) {
+        continue;
+      }
+      validateUserIdentifier(name, "constant", nameTok);
+      if (rawConsts.has(name)) {
+        throw new Error(`Duplicate top-level binding '${name}'`);
+      }
+      if (userFns.has(name)) {
+        throw new Error(
+          `Top-level binding '${name}' collides with a function or import at ${nameTok.line}:${nameTok.col}`,
+        );
+      }
+      const tempState: ParserState = {
+        tokens,
+        pos: i + 2,
+        depth: 0,
+        unaryFields,
+        userFns,
+        typeAliases,
+        consts: new Map(),
+        params: new Set(),
+        locals: new Set(),
+        localLambdaFns: new Map(),
+        capturedOuterLocals: new Set(),
+        allowLambdaCapture: false,
+        currentCaptures: null,
+        lambdaCaptures: new Map(),
+        lambdas: [],
+        lambdaCounter: 0,
+      };
+      const value = parseExpr(tempState);
+      while (peek(tempState).kind === ";") advance(tempState);
+      rawConsts.set(name, value);
+      spans.set(i, tempState.pos);
+      i = tempState.pos - 1;
+    }
+  }
+  const consts = new Map<string, Value>();
+  for (const name of rawConsts.keys()) {
+    resolveConstExpr(name, rawConsts, consts, new Set(), externalConsts);
+  }
+  return { consts, spans };
 };
 
 const collectTypeAliases = (
@@ -2411,6 +2873,7 @@ const collectTypeAliases = (
         unaryFields: new Map(),
         userFns: new Map(),
         typeAliases: aliases,
+        consts: new Map(),
         params: new Set(),
         locals: new Set(),
         localLambdaFns: new Map(),
@@ -2432,6 +2895,8 @@ const collectTypeAliases = (
 export const parse = (
   tokens: readonly Token[],
   unaryFields: ReadonlyMap<string, string> = new Map(),
+  externalFns?: ReadonlyMap<string, UserFnMeta>,
+  externalConsts?: ReadonlyMap<string, Value>,
 ): Program => {
   if (tokens.length > MAX_TOKENS) {
     throw new Error(
@@ -2446,6 +2911,7 @@ export const parse = (
     unaryFields,
     userFns: new Map(),
     typeAliases,
+    consts: new Map(),
     params: new Set(),
     locals: new Set(),
     localLambdaFns: new Map(),
@@ -2461,7 +2927,14 @@ export const parse = (
     importDecls.push(parseImportDecl(importParserState));
     while (peek(importParserState).kind === ";") advance(importParserState);
   }
-  const userFns = collectUserFunctions(tokens, importDecls);
+  const userFns = collectUserFunctions(tokens, importDecls, externalFns);
+  const { consts: topConsts, spans: constSpans } = collectTopLevelConsts(
+    tokens,
+    userFns,
+    typeAliases,
+    unaryFields,
+    externalConsts,
+  );
   const s: ParserState = {
     tokens,
     pos: 0,
@@ -2469,6 +2942,7 @@ export const parse = (
     unaryFields,
     userFns,
     typeAliases,
+    consts: topConsts,
     params: new Set(),
     locals: new Set(),
     localLambdaFns: new Map(),
@@ -2491,6 +2965,11 @@ export const parse = (
     if (peek(s).kind === "eof") break;
     if (peek(s).kind === "import") {
       imports.push(parseImportDecl(s));
+      continue;
+    }
+    const constEnd = constSpans.get(s.pos);
+    if (constEnd !== undefined) {
+      s.pos = constEnd;
       continue;
     }
     if (
@@ -2536,7 +3015,13 @@ export const parse = (
   }
   functions.push(...s.lambdas);
   checkFnCallCycles(functions);
-  const program = { imports, functions, docs };
+  const constList = [...topConsts.entries()].map(([name, value]) => ({
+    name,
+    value,
+  }));
+  const program: Program = constList.length > 0
+    ? { imports, functions, docs, consts: constList }
+    : { imports, functions, docs };
   inferTypes(program);
   return program;
 };
@@ -2560,7 +3045,12 @@ const BUILTIN_POSITIONAL_FIELDS: Record<string, readonly string[]> = {
   stringStartsWith: ["text", "prefix"],
   stringEndsWith: ["text", "suffix"],
   stringReplace: ["haystack", "needle", "replacement", "all"],
-  stringRegex: ["text", "pattern"],
+  stringRegex: ["text", "pattern", "flags"],
+  stringRegexReplace: ["text", "pattern", "replacement", "flags"],
+  parseNumber: ["text", "radix"],
+  timingSafeEqual: ["a", "b"],
+  mathMin: ["a", "b"],
+  mathMax: ["a", "b"],
   pick: ["obj", "keys"],
   arrayAppend: ["array", "element"],
   arrayIncludes: ["array", "item"],
@@ -2575,6 +3065,14 @@ const BUILTIN_SIGNATURES: Record<
 > = {
   jsonParse: { params: { text: tStr }, returnType: tInf() },
   parseJson: { params: { text: tStr }, returnType: tInf() },
+  tryJsonParse: {
+    params: { text: tStr },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "value", type: tInf() },
+      { name: "error", type: tStr },
+    ]),
+  },
   jsonStringify: { params: { value: tInf() }, returnType: tStr },
   stringStringify: {
     params: { value: tInf() },
@@ -2587,6 +3085,14 @@ const BUILTIN_SIGNATURES: Record<
     returnType: tArr(tStr),
   },
   keys: { params: { obj: tInf(), value: tInf() }, returnType: tArr(tStr) },
+  objectEntries: {
+    params: { obj: tInf() },
+    returnType: tArr(tArr(tInf())),
+  },
+  entries: {
+    params: { obj: tInf() },
+    returnType: tArr(tArr(tInf())),
+  },
   typeOf: { params: { value: tInf() }, returnType: tStr },
   typeof: { params: { value: tInf() }, returnType: tStr },
   buildMultipartBody: {
@@ -2616,11 +3122,15 @@ const BUILTIN_SIGNATURES: Record<
     }]),
   },
   stringRegex: {
-    params: { text: tStr, pattern: tStr },
+    params: { text: tStr, pattern: tStr, flags: tStr },
     returnType: tObj([{ name: "match", type: tBool }, {
       name: "groups",
       type: tArr(tStr),
     }]),
+  },
+  stringRegexReplace: {
+    params: { text: tStr, pattern: tStr, replacement: tStr, flags: tStr },
+    returnType: tObj([{ name: "result", type: tStr }]),
   },
   stringSplit: {
     params: { haystack: tStr, delimiter: tStr, text: tStr },
@@ -2690,7 +3200,74 @@ const BUILTIN_SIGNATURES: Record<
   assert: { params: { condition: tBool, message: tStr }, returnType: tBool },
   doc: { params: { value: tInf() }, returnType: tInf() },
   merge: { params: { a: tObj([]), b: tObj([]) }, returnType: tInf() },
-  sha256: { params: { data: tStr }, returnType: tStr },
+  sha256: {
+    params: { data: tStr, encoding: tStr },
+    returnType: tObj([{ name: "hash", type: tStr }]),
+  },
+  base64Encode: {
+    params: { text: tStr },
+    returnType: tObj([{ name: "encoded", type: tStr }]),
+  },
+  base64Decode: {
+    params: { encoded: tStr },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "text", type: tStr },
+      { name: "error", type: tStr },
+    ]),
+  },
+  base64DecodedSize: {
+    params: { encoded: tStr },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "bytes", type: tNum },
+      { name: "error", type: tStr },
+    ]),
+  },
+  dateIso: {
+    params: { ms: tNum },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "iso", type: tStr },
+      { name: "error", type: tStr },
+    ]),
+  },
+  parseUrl: {
+    params: { url: tStr },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "protocol", type: tStr },
+      { name: "hostname", type: tStr },
+      { name: "port", type: tStr },
+      { name: "username", type: tStr },
+      { name: "password", type: tStr },
+      { name: "pathname", type: tStr },
+      { name: "search", type: tStr },
+      { name: "href", type: tStr },
+      { name: "error", type: tStr },
+    ]),
+  },
+  parseNumber: {
+    params: { text: tStr, radix: tNum },
+    returnType: tObj([
+      { name: "ok", type: tBool },
+      { name: "value", type: tNum },
+    ]),
+  },
+  mathFloor: { params: { value: tNum }, returnType: tNum },
+  mathCeil: { params: { value: tNum }, returnType: tNum },
+  mathRound: { params: { value: tNum }, returnType: tNum },
+  mathAbs: { params: { value: tNum }, returnType: tNum },
+  mathMin: { params: { a: tNum, b: tNum }, returnType: tNum },
+  mathMax: { params: { a: tNum, b: tNum }, returnType: tNum },
+  hmacSha256: {
+    params: { key: tStr, data: tStr, encoding: tStr, keyEncoding: tStr },
+    returnType: tObj([{ name: "signature", type: tStr }]),
+  },
+  timingSafeEqual: {
+    params: { a: tStr, b: tStr },
+    returnType: tObj([{ name: "equal", type: tBool }]),
+  },
   generateEd25519KeyPair: {
     params: {},
     returnType: tObj([{ name: "publicKey", type: tStr }, {
@@ -2794,13 +3371,15 @@ const BUILTIN_SIGNATURES: Record<
       timeout: tNum,
       subdomain: tStr,
     },
-    returnType: tObj([{ name: "status", type: tNum }, {
-      name: "body",
-      type: tStr,
-    }]),
+    returnType: tObj([
+      { name: "status", type: tNum },
+      { name: "body", type: tStr },
+      { name: "ok", type: tBool },
+      { name: "error", type: tStr },
+    ]),
   },
   timestamp: { params: {}, returnType: tNum },
-  randomBytes: { params: { length: tNum }, returnType: tStr },
+  randomBytes: { params: { length: tNum, encoding: tStr }, returnType: tStr },
 };
 
 const inferTypes = (program: Program): void => {

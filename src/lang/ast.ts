@@ -38,11 +38,13 @@ export type Value =
     readonly kind: "dot_access";
     readonly base: Value;
     readonly field: string;
+    readonly optional?: boolean;
   }
   | {
     readonly kind: "index_access";
     readonly base: Value;
     readonly index: Value;
+    readonly optional?: boolean;
   }
   | { readonly kind: "array"; readonly elements: readonly Value[] }
   | {
@@ -195,10 +197,16 @@ export type DocAnnotation = {
   readonly text: string;
 };
 
+export type ConstBinding = {
+  readonly name: string;
+  readonly value: Value;
+};
+
 export type Program = {
   readonly imports: readonly ImportDecl[];
   readonly functions: readonly FnDef[];
   readonly docs: readonly DocAnnotation[];
+  readonly consts?: readonly ConstBinding[];
 };
 
 // Extract the user-fn name from a `fn` slot of map/filter/reduce. The slot

@@ -40,6 +40,14 @@ const bytesToBase64Url = (bytes: Uint8Array): string => {
     .replace(/=+$/, "");
 };
 
+const toHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+const sha256Bytes = async (value: string): Promise<Uint8Array> =>
+  new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+  );
+
 const base64UrlToBytes = (encoded: string): Uint8Array => {
   const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(padded);
@@ -336,6 +344,28 @@ export const jsonParse = op({
   run: async ({ text }) => safeJsonParse(text),
 });
 
+export const tryJsonParse = op({
+  input: z.object({ text: z.string() }),
+  output: z.object({
+    ok: z.boolean(),
+    value: z.unknown(),
+    error: z.string(),
+  }),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ text }) => {
+    try {
+      return { ok: true, value: safeJsonParse(text), error: "" };
+    } catch (e) {
+      return {
+        ok: false,
+        value: null,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+});
+
 export const jsonStringify = op({
   input: z.object({ value: z.unknown() }),
   output: z.string(),
@@ -620,20 +650,257 @@ export const merge = op({
   },
 });
 
+const sanitizeRegexFlags = (
+  flags: string | undefined,
+  allowGlobal: boolean,
+): string => {
+  if (!flags) return allowGlobal ? "g" : "";
+  const allowed = allowGlobal ? /^[gims]*$/ : /^[ims]*$/;
+  if (!allowed.test(flags)) {
+    throw new Error(
+      `Unsupported regex flags '${flags}' (allowed: ${
+        allowGlobal ? "g, i, m, s" : "i, m, s"
+      })`,
+    );
+  }
+  return [...new Set(flags.split(""))].join("");
+};
+
+const encodeBase64Binary = (bytes: Uint8Array): string => {
+  const chunkSize = 8192;
+  const chunkCount = Math.ceil(bytes.length / chunkSize);
+  const chunks = Array.from(
+    { length: chunkCount },
+    (_, idx) =>
+      String.fromCharCode(
+        ...bytes.subarray(idx * chunkSize, (idx + 1) * chunkSize),
+      ),
+  );
+  return btoa(chunks.join(""));
+};
+
+const decodeBase64Binary = (encoded: string): Uint8Array => {
+  const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+};
+
 export const sha256 = op({
-  input: z.object({ data: z.string() }),
+  input: z.object({
+    data: z.string(),
+    encoding: z.enum(["base64url", "hex"]).optional(),
+  }),
   output: z.object({ hash: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 5, diskBytes: 0 },
-  run: async ({ data }) => {
-    const bytes = new TextEncoder().encode(data);
-    const hashBuffer = await crypto.subtle.digest(
-      "SHA-256",
-      bytes.buffer as ArrayBuffer,
-    );
-    const hashBytes = new Uint8Array(hashBuffer);
-    return { hash: bytesToBase64Url(hashBytes) };
+  run: async ({ data, encoding }) => {
+    const digest = await sha256Bytes(data);
+    return {
+      hash: encoding === "hex" ? toHex(digest) : bytesToBase64Url(digest),
+    };
   },
+});
+
+export const base64Encode = op({
+  input: z.object({ text: z.string() }),
+  output: z.object({ encoded: z.string() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ text }) => ({
+    encoded: encodeBase64Binary(new TextEncoder().encode(text)),
+  }),
+});
+
+export const base64Decode = op({
+  input: z.object({ encoded: z.string() }),
+  output: z.object({ ok: z.boolean(), text: z.string(), error: z.string() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ encoded }) => {
+    try {
+      const bytes = decodeBase64Binary(encoded);
+      return {
+        ok: true,
+        text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        error: "",
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        text: "",
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+});
+
+export const base64DecodedSize = op({
+  input: z.object({ encoded: z.string() }),
+  output: z.object({ ok: z.boolean(), bytes: z.number(), error: z.string() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ encoded }) => {
+    try {
+      const bytes = decodeBase64Binary(encoded);
+      return { ok: true, bytes: bytes.length, error: "" };
+    } catch (e) {
+      return {
+        ok: false,
+        bytes: 0,
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+});
+
+export const dateIso = op({
+  input: z.object({ ms: z.number() }),
+  output: z.object({ ok: z.boolean(), iso: z.string(), error: z.string() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 256, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ ms }) => {
+    const date = new Date(ms);
+    if (!Number.isFinite(ms) || Number.isNaN(date.getTime())) {
+      return { ok: false, iso: "", error: `Invalid timestamp: ${ms}` };
+    }
+    return { ok: true, iso: date.toISOString(), error: "" };
+  },
+});
+
+export const parseUrl = op({
+  input: z.object({ url: z.string() }),
+  output: z.object({
+    ok: z.boolean(),
+    protocol: z.string(),
+    hostname: z.string(),
+    port: z.string(),
+    username: z.string(),
+    password: z.string(),
+    pathname: z.string(),
+    search: z.string(),
+    href: z.string(),
+    error: z.string(),
+  }),
+  tags: ["pure"],
+  resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ url }) => {
+    try {
+      const u = new URL(url);
+      return {
+        ok: true,
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port,
+        username: u.username,
+        password: u.password,
+        pathname: u.pathname,
+        search: u.search,
+        href: u.href,
+        error: "",
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        protocol: "",
+        hostname: "",
+        port: "",
+        username: "",
+        password: "",
+        pathname: "",
+        search: "",
+        href: "",
+        error: e instanceof Error ? e.message : String(e),
+      };
+    }
+  },
+});
+
+export const parseNumber = op({
+  input: z.object({
+    text: z.string(),
+    radix: z.number().int().min(2).max(36).optional(),
+  }),
+  output: z.object({ ok: z.boolean(), value: z.number() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 128, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ text, radix }) => {
+    const trimmed = text.trim();
+    if (trimmed.length === 0) return { ok: false, value: 0 };
+    if (radix !== undefined) {
+      const digits = "0123456789abcdefghijklmnopqrstuvwxyz".slice(0, radix);
+      const body = trimmed.startsWith("-") || trimmed.startsWith("+")
+        ? trimmed.slice(1)
+        : trimmed;
+      if (
+        body.length === 0 ||
+        !body.toLowerCase().split("").every((ch) => digits.includes(ch))
+      ) {
+        return { ok: false, value: 0 };
+      }
+      const n = Number.parseInt(trimmed, radix);
+      return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, value: 0 };
+    }
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, value: 0 };
+  },
+});
+
+export const mathFloor = op({
+  input: z.object({ value: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ value }) => Math.floor(value),
+});
+
+export const mathCeil = op({
+  input: z.object({ value: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ value }) => Math.ceil(value),
+});
+
+export const mathRound = op({
+  input: z.object({ value: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ value }) => Math.round(value),
+});
+
+export const mathAbs = op({
+  input: z.object({ value: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ value }) => Math.abs(value),
+});
+
+export const mathMin = op({
+  input: z.object({ a: z.number(), b: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ a, b }) => Math.min(a, b),
+});
+
+export const mathMax = op({
+  input: z.object({ a: z.number(), b: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+  run: async ({ a, b }) => Math.max(a, b),
+});
+
+export const objectEntries = op({
+  input: z.object({ obj: z.record(z.unknown()) }),
+  output: z.array(z.tuple([z.string(), z.unknown()])),
+  tags: ["pure"],
+  resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ obj }) =>
+    Object.entries(obj).filter(([k]) => !FORBIDDEN_OBJECT_KEYS.has(k)),
 });
 
 export const assert = op({
@@ -648,16 +915,44 @@ export const assert = op({
 });
 
 export const stringRegex = op({
-  input: z.object({ text: z.string(), pattern: z.string() }),
+  input: z.object({
+    text: z.string(),
+    pattern: z.string(),
+    flags: z.string().optional(),
+  }),
   output: z.object({ match: z.boolean(), groups: z.array(z.string()) }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, pattern }) => {
+  run: async ({ text, pattern, flags }) => {
     validateSafeRegex(pattern, text);
-    const match = new RegExp(pattern).exec(text);
+    const safeFlags = sanitizeRegexFlags(flags, false);
+    const match = new RegExp(pattern, safeFlags).exec(text);
     return match
       ? { match: true, groups: [...match].slice(1).map((g) => g ?? "") }
       : { match: false, groups: [] };
+  },
+});
+
+export const stringRegexReplace = op({
+  input: z.object({
+    text: z.string(),
+    pattern: z.string(),
+    replacement: z.string(),
+    flags: z.string().optional(),
+  }),
+  output: z.object({ result: z.string() }),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ text, pattern, replacement, flags }) => {
+    validateSafeRegex(pattern, text);
+    const safeFlags = sanitizeRegexFlags(flags, true);
+    const result = text.replace(new RegExp(pattern, safeFlags), replacement);
+    if (result.length > MAX_STRING_LENGTH) {
+      throw new Error(
+        `stringRegexReplace result exceeds maximum string length (${MAX_STRING_LENGTH})`,
+      );
+    }
+    return { result };
   },
 });
 

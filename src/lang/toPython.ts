@@ -11,6 +11,9 @@ const preamble = `# safescript runtime — auto-generated, do not edit
 import builtins as _builtins
 import json
 import hashlib as _hashlib
+import hmac as _hmac
+import datetime as _datetime
+import math as _math
 import os as _os
 import time as _time
 import base64 as _base64
@@ -80,7 +83,9 @@ def _get_field(base: Any, field: str) -> Any:
     raise TypeError(f"Cannot access field '{field}' on non-dict value")
 
 
-def _get_index(base: Any, idx: Any) -> Any:
+def _get_index(base: Any, idx: Any, optional: bool = False) -> Any:
+    if optional and base is None:
+        return None
     if _builtins.isinstance(idx, _builtins.str) and _is_forbidden_key(idx):
         raise PermissionError(f"Forbidden property access: '{idx}'")
     if _builtins.isinstance(base, _builtins.list):
@@ -235,6 +240,13 @@ async def _op_json_parse(args: dict) -> Any:
         raise ValueError(f'jsonParse failed — input is not valid JSON: "{preview}"')
 
 
+async def _op_try_json_parse(args: dict) -> dict:
+    try:
+        return {"ok": True, "value": _json.loads(args["text"]), "error": ""}
+    except Exception as e:
+        return {"ok": False, "value": None, "error": _builtins.str(e)}
+
+
 async def _op_json_stringify(args: dict) -> str:
     return _json.dumps(args["value"])
 
@@ -251,6 +263,11 @@ async def _op_len(args: dict) -> int:
 async def _op_object_keys(args: dict) -> list:
     target = args.get("obj") if args.get("obj") is not None else args.get("value")
     return [k for k in target.keys() if not _is_forbidden_key(k)] if _builtins.isinstance(target, _builtins.dict) else []
+
+
+async def _op_object_entries(args: dict) -> list:
+    target = args.get("obj")
+    return [[k, v] for k, v in target.items() if not _is_forbidden_key(k)] if _builtins.isinstance(target, _builtins.dict) else []
 
 
 async def _op_type_of(args: dict) -> str:
@@ -321,12 +338,39 @@ async def _op_string_replace(args: dict) -> dict:
     return {"result": result, "count": count}
 
 
+def _py_regex_flags(flags: str) -> int:
+    out = 0
+    for ch in flags:
+        if ch == "i":
+            out |= _re.IGNORECASE
+        elif ch == "m":
+            out |= _re.MULTILINE
+        elif ch == "s":
+            out |= _re.DOTALL
+    return out
+
+
 async def _op_string_regex(args: dict) -> dict:
     _validate_regex(args["pattern"], args["text"])
-    m = _re.search(args["pattern"], args["text"])
+    flags = args.get("flags", "")
+    if not _re.fullmatch(r"[ims]*", flags):
+        raise ValueError(f"Unsupported regex flags '{flags}'")
+    m = _re.search(args["pattern"], args["text"], _py_regex_flags(flags))
     if m:
         return {"match": True, "groups": [g if g is not None else "" for g in m.groups()]}
     return {"match": False, "groups": []}
+
+
+async def _op_string_regex_replace(args: dict) -> dict:
+    _validate_regex(args["pattern"], args["text"])
+    flags = args.get("flags", "g")
+    if not _re.fullmatch(r"[gims]*", flags):
+        raise ValueError(f"Unsupported regex flags '{flags}'")
+    count = 0 if "g" in flags else 1
+    result = _re.sub(args["pattern"], args["replacement"], args["text"], count=count, flags=_py_regex_flags(flags))
+    if _builtins.len(result) > 8388608:
+        raise ValueError("stringRegexReplace exceeds maximum length")
+    return {"result": result}
 
 
 async def _op_string_split(args: dict) -> dict:
@@ -393,6 +437,28 @@ async def _op_base64url_encode(args: dict) -> dict:
 
 async def _op_base64url_decode(args: dict) -> dict:
     return {"text": _b64url_decode(args["encoded"]).decode()}
+
+
+async def _op_base64_encode(args: dict) -> dict:
+    return {"encoded": _base64.b64encode(args["text"].encode()).decode()}
+
+
+async def _op_base64_decode(args: dict) -> dict:
+    try:
+        normalized = args["encoded"].replace("-", "+").replace("_", "/")
+        padded = normalized + "=" * ((4 - _builtins.len(normalized) % 4) % 4)
+        return {"ok": True, "text": _base64.b64decode(padded, validate=True).decode("utf-8"), "error": ""}
+    except Exception as e:
+        return {"ok": False, "text": "", "error": _builtins.str(e)}
+
+
+async def _op_base64_decoded_size(args: dict) -> dict:
+    try:
+        normalized = args["encoded"].replace("-", "+").replace("_", "/")
+        padded = normalized + "=" * ((4 - _builtins.len(normalized) % 4) % 4)
+        return {"ok": True, "bytes": _builtins.len(_base64.b64decode(padded, validate=True)), "error": ""}
+    except Exception as e:
+        return {"ok": False, "bytes": 0, "error": _builtins.str(e)}
 
 
 async def _op_pick(args: dict) -> dict:
@@ -488,7 +554,101 @@ async def _op_doc(args: dict) -> dict:
 
 async def _op_sha256(args: dict) -> dict:
     h = _hashlib.sha256(args["data"].encode()).digest()
+    if args.get("encoding") == "hex":
+        return {"hash": h.hex()}
     return {"hash": _b64url_encode(h)}
+
+
+async def _op_hmac_sha256(args: dict) -> dict:
+    raw_key = args["key"].encode()
+    if args.get("keyEncoding") == "base64":
+        raw_key = _base64.b64decode(args["key"] + "=" * ((4 - _builtins.len(args["key"]) % 4) % 4))
+    digest = _hmac.new(raw_key, args["data"].encode(), _hashlib.sha256).digest()
+    if args.get("encoding") == "base64url":
+        return {"signature": _b64url_encode(digest)}
+    if args.get("encoding") == "base64":
+        return {"signature": _base64.b64encode(digest).decode()}
+    return {"signature": digest.hex()}
+
+
+async def _op_timing_safe_equal(args: dict) -> dict:
+    a = _hashlib.sha256(args["a"].encode()).digest()
+    b = _hashlib.sha256(args["b"].encode()).digest()
+    return {"equal": _hmac.compare_digest(a, b)}
+
+
+async def _op_date_iso(args: dict) -> dict:
+    ms = args["ms"]
+    if not _math.isfinite(ms):
+        return {"ok": False, "iso": "", "error": f"Invalid timestamp: {ms}"}
+    try:
+        dt = _datetime.datetime.fromtimestamp(ms / 1000, tz=_datetime.timezone.utc)
+        return {"ok": True, "iso": dt.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "error": ""}
+    except Exception as e:
+        return {"ok": False, "iso": "", "error": _builtins.str(e)}
+
+
+async def _op_parse_url(args: dict) -> dict:
+    try:
+        p = _urlparse(args["url"])
+        if not p.scheme or not p.hostname:
+            raise ValueError("Invalid URL")
+        port = _builtins.str(p.port) if p.port is not None else ""
+        return {
+            "ok": True,
+            "protocol": f"{p.scheme}:",
+            "hostname": p.hostname or "",
+            "port": port,
+            "username": p.username or "",
+            "password": p.password or "",
+            "pathname": p.path or "/",
+            "search": f"?{p.query}" if p.query else "",
+            "href": args["url"],
+            "error": "",
+        }
+    except Exception as e:
+        return {"ok": False, "protocol": "", "hostname": "", "port": "", "username": "", "password": "", "pathname": "", "search": "", "href": "", "error": _builtins.str(e)}
+
+
+async def _op_parse_number(args: dict) -> dict:
+    t = args["text"].strip()
+    if not t:
+        return {"ok": False, "value": 0}
+    radix = args.get("radix")
+    try:
+        if radix is not None:
+            v = _builtins.int(t, radix)
+            return {"ok": True, "value": v}
+        v = _builtins.float(t)
+        if not _math.isfinite(v):
+            return {"ok": False, "value": 0}
+        return {"ok": True, "value": _builtins.int(v) if v.is_integer() else v}
+    except Exception:
+        return {"ok": False, "value": 0}
+
+
+async def _op_math_floor(args: dict) -> int:
+    return _math.floor(args["value"])
+
+
+async def _op_math_ceil(args: dict) -> int:
+    return _math.ceil(args["value"])
+
+
+async def _op_math_round(args: dict) -> int:
+    return _builtins.round(args["value"])
+
+
+async def _op_math_abs(args: dict) -> Any:
+    return _builtins.abs(args["value"])
+
+
+async def _op_math_min(args: dict) -> Any:
+    return _builtins.min(args["a"], args["b"])
+
+
+async def _op_math_max(args: dict) -> Any:
+    return _builtins.max(args["a"], args["b"])
 
 
 async def _op_build_multipart_body(args: dict) -> dict:
@@ -521,7 +681,8 @@ async def _op_random_bytes(args: dict) -> dict:
     length = args["length"]
     if not _builtins.isinstance(length, _builtins.int) or _builtins.isinstance(length, _builtins.bool) or length < 0 or length > 65536:
         raise ValueError("randomBytes length must be an integer between 0 and 65536")
-    return {"bytes": _b64url_encode(_os.urandom(length))}
+    buf = _os.urandom(length)
+    return {"bytes": buf.hex() if args.get("encoding") == "hex" else _b64url_encode(buf)}
 
 
 async def _op_http_request(args: dict, ctx: ExecutionContext) -> dict:
@@ -539,9 +700,11 @@ async def _op_http_request(args: dict, ctx: ExecutionContext) -> dict:
             timeout=timeout,
         ) as resp:
             body = await resp.text()
-            return {"status": resp.status, "body": body}
+            return {"status": resp.status, "body": body, "ok": True, "error": ""}
     except _asyncio.TimeoutError:
-        return {"status": 0, "body": f"REQUEST_TIMEOUT: The request timed out after {args.get('timeout') or 60000}ms."}
+        return {"status": 0, "body": f"REQUEST_TIMEOUT: The request timed out after {args.get('timeout') or 60000}ms.", "ok": False, "error": "REQUEST_TIMEOUT"}
+    except Exception as e:
+        return {"status": 0, "body": "", "ok": False, "error": _builtins.str(e)}
     finally:
         if not ctx.fetch:
             await session.close()
@@ -694,12 +857,15 @@ async def _op_hybrid_verify(args: dict) -> dict:
 _OPS = {
     "jsonParse": _op_json_parse,
     "parseJson": _op_json_parse,
+    "tryJsonParse": _op_try_json_parse,
     "jsonStringify": _op_json_stringify,
     "stringStringify": _op_string_stringify,
     "len": _op_len,
     "length": _op_len,
     "objectKeys": _op_object_keys,
     "keys": _op_object_keys,
+    "objectEntries": _op_object_entries,
+    "entries": _op_object_entries,
     "typeOf": _op_type_of,
     "typeof": _op_type_of,
     "buildMultipartBody": _op_build_multipart_body,
@@ -707,6 +873,7 @@ _OPS = {
     "stringIncludes": _op_string_includes,
     "stringReplace": _op_string_replace,
     "stringRegex": _op_string_regex,
+    "stringRegexReplace": _op_string_regex_replace,
     "stringSplit": _op_string_split,
     "split": _op_string_split,
     "stringSlice": _op_string_slice,
@@ -721,6 +888,9 @@ _OPS = {
     "urlEncode": _op_url_encode,
     "base64urlEncode": _op_base64url_encode,
     "base64urlDecode": _op_base64url_decode,
+    "base64Encode": _op_base64_encode,
+    "base64Decode": _op_base64_decode,
+    "base64DecodedSize": _op_base64_decoded_size,
     "pick": _op_pick,
     "merge": _op_merge,
     "arrayAppend": _op_array_append,
@@ -732,6 +902,17 @@ _OPS = {
     "assert": _op_assert,
     "doc": _op_doc,
     "sha256": _op_sha256,
+    "hmacSha256": _op_hmac_sha256,
+    "timingSafeEqual": _op_timing_safe_equal,
+    "dateIso": _op_date_iso,
+    "parseUrl": _op_parse_url,
+    "parseNumber": _op_parse_number,
+    "mathFloor": _op_math_floor,
+    "mathCeil": _op_math_ceil,
+    "mathRound": _op_math_round,
+    "mathAbs": _op_math_abs,
+    "mathMin": _op_math_min,
+    "mathMax": _op_math_max,
     "timestamp": _op_timestamp,
     "randomBytes": _op_random_bytes,
     "httpRequest": _op_http_request,
@@ -778,6 +959,10 @@ async def _reduce_async(arr, fn, init):
 
 const escapeStr = (s: string): string => JSON.stringify(s);
 
+const PY_CONTEXTUAL_KEYWORDS = new Set(["from", "as"]);
+const pyIdent = (name: string): string =>
+  PY_CONTEXTUAL_KEYWORDS.has(name) ? `_ss_${name}` : name;
+
 const emitValue = (v: Value, fns: FnMap): string => {
   switch (v.kind) {
     case "string":
@@ -795,13 +980,15 @@ const emitValue = (v: Value, fns: FnMap): string => {
           `Function '${v.name}' cannot be used as a standalone value in Python transpilation`,
         );
       }
-      return v.name;
+      return pyIdent(v.name);
     case "dot_access":
       return `_get_field(${emitValue(v.base, fns)}, ${escapeStr(v.field)})`;
     case "index_access":
-      return `_get_index(${emitValue(v.base, fns)}, ${
-        emitValue(v.index, fns)
-      })`;
+      return v.optional
+        ? `_get_index(${emitValue(v.base, fns)}, ${
+          emitValue(v.index, fns)
+        }, True)`
+        : `_get_index(${emitValue(v.base, fns)}, ${emitValue(v.index, fns)})`;
     case "array":
       return `[${v.elements.map((e) => emitValue(e, fns)).join(", ")}]`;
     case "object": {
@@ -963,11 +1150,11 @@ const emitUserCall = (
     if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(a.key) || a.key.startsWith("_")) {
       throw new Error(`Invalid keyword argument '${a.key}'`);
     }
-    return `${a.key}=${emitValue(a.value, fns)}`;
+    return `${pyIdent(a.key)}=${emitValue(a.value, fns)}`;
   }).join(", ");
   return argList.length === 0
-    ? `await ${fnName}(_ctx=_ctx)`
-    : `await ${fnName}(${argList}, _ctx=_ctx)`;
+    ? `await ${pyIdent(fnName)}(_ctx=_ctx)`
+    : `await ${pyIdent(fnName)}(${argList}, _ctx=_ctx)`;
 };
 
 const emitCall = (
@@ -996,7 +1183,7 @@ const emitStatement = (stmt: Statement, depth: number, fns: FnMap): string => {
       if (stmt.name === "__ret") {
         return `${pad}return ${emitValue(stmt.value, fns)}`;
       }
-      return `${pad}${stmt.name} = ${emitValue(stmt.value, fns)}`;
+      return `${pad}${pyIdent(stmt.name)} = ${emitValue(stmt.value, fns)}`;
     case "return":
       return "";
     case "void_call":
@@ -1052,7 +1239,7 @@ const emitFn = (fn: FnDef, fns: FnMap): string => {
           : JSON.stringify(p.defaultValue.value)
       }`
       : "";
-    return `${p.name}${d}`;
+    return `${pyIdent(p.name)}${d}`;
   }).join(", ");
   const body = fn.body
     .map((s) => emitStatement(s, 1, bodyFns))
@@ -1064,7 +1251,7 @@ const emitFn = (fn: FnDef, fns: FnMap): string => {
     ? "    return None"
     : `    return ${emitValue(fn.returnValue, bodyFns)}`;
   const bodyStr = body ? `${body}\n${ret}` : ret;
-  return `async def ${fn.name}(${
+  return `async def ${pyIdent(fn.name)}(${
     params ? `*, ${params}, ` : ""
   }_ctx: ExecutionContext):\n${bodyStr}`;
 };

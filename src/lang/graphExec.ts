@@ -207,6 +207,9 @@ const computeNode = async (
     }
     case "index": {
       const base = await evalNode(node.base, dag, cache, env, registry, exec);
+      if (node.optional && (base === null || base === undefined)) {
+        return undefined;
+      }
       const idx = await evalNode(node.index, dag, cache, env, registry, exec);
       if (typeof idx === "string" && FORBIDDEN_KEYS.has(idx)) {
         throw new Error(`Forbidden property access: '${idx}'`);

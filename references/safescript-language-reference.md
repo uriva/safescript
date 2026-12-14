@@ -12,10 +12,10 @@ required.
 | Variable assignment  | `const x = 1` / `let y = 2`     | `x = 1` (no `const`/`let`/`var`; semicolons optional)                                      |
 | Function declaration | `export async function f(x) {}` | `f = (x: number): number => { return x * 2 }` (no `async`/`await`/`export`)                |
 | HTTP requests        | `await fetch("https://...")`    | `httpRequest("https://api.com/path")` or `httpRequest({ host: "api.com", path: "/path" })` |
-| Loops                | `for (...)`, `while (...)`      | `map(fn, arr)`, `filter(fn, arr)`, `reduce(fn, init, arr)`                                 |
-| Array methods        | `arr.map(x => x * 2)`           | `map((x) => x * 2, arr)` (top-level `map`/`filter`/`reduce`)                               |
+| Loops                | `for (...)`, `while (...)`      | `map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`                              |
+| Array methods        | `arr.map(x => x * 2)`           | `map((x) => x * 2, arr)` (top-level `map`/`filter`/`reduce`/`some`/`every`/`find`/`flatMap`) |
 | Dynamic host         | `httpRequest({ host: dynVar })` | `host` (or `url` in unary/object `httpRequest`) **must** be a string literal               |
-| Error handling       | `try { ... } catch (e) {}`      | Check `res.status == 200` with `if` / `else if` / ternary                                  |
+| Error handling       | `try { ... } catch (e) {}`      | Check `res.ok` / `res.status == 200` with `if` / `else if` / ternary                       |
 
 **Forbidden constructs:** `const`/`let`/`var`, `async`/`await`/`export`,
 `for`/`while`, recursion (direct or mutual), classes, `new`,
@@ -24,9 +24,13 @@ required.
 ## 2. Program Structure, Types & Functions
 
 A file contains optional `import` declarations, optional `type` aliases,
-optional `doc(...)` annotations, and named functions in any order:
+optional top-level pure value bindings, optional `doc(...)` annotations, and
+named functions in any order:
 
 ```safescript
+domain = "example.com"
+limits = { sendsPerDay: 20, sendsPerMonth: 100 }
+
 type Lead = { id: string, company: string, active: boolean }
 
 formatLead = (lead: Lead, prefix: string = "Lead"): string => {
@@ -38,6 +42,23 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
   return map((l) => formatLead({ lead: l, prefix: tag }), active)
 }
 ```
+
+- **Top-level value bindings (order-independent, pure):**
+  `maxRetries = 3`, `dayMs = 24 * 60 * 60 * 1000`, `monthMs = 30 * dayMs`.
+  Can reference other top-level bindings (cycles rejected) and be imported
+  across local `.ss` modules via `bundleProgram`.
+- **Optional chaining & nullish coalescing:** `obj?.user?.email ?? "none"`,
+  `arr?.[0]`.
+- **Higher-order iteration:** `map(fn, arr)`, `filter(fn, arr)`,
+  `reduce(fn, init, arr)`, `some(fn, arr)`, `every(fn, arr)`, `find(fn, arr)`,
+  `flatMap(fn, arr)`.
+- **Standard globals:** `JSON.parse`, `JSON.stringify`, `Object.keys`,
+  `Object.entries`, `Array.isArray`, `Math.floor`, `Math.ceil`, `Math.round`,
+  `Math.abs`, `Math.min`, `Math.max`.
+- **Contextual keywords & trailing commas:** `from`, `as`, `perms`, and `hash`
+  are only keywords inside `import` headers and can be used freely as variable,
+  parameter, or function names. Trailing commas are accepted in imports, call
+  arguments, objects, and arrays.
 
 - **Types (optional — inferred when omitted):**
   - Primitives: `string`, `number`, `boolean` (`any` / `unknown` also accepted
@@ -82,21 +103,38 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
 - **UI tag expressions (desugars statically to `{ tag, attrs, on, children }`):**
   - Supports HTML tags (`<form onSubmit={add}>`, `<input name="company" required />`), built-in UI primitives (`<Card title="CRM">`, `<Table rows={items} />`, `<Stat label="MRR" value="$12k" />`, `<Badge variant="success">Won</Badge>`), fragments (`<>...</>`), `{/* comments */}`, `{...spread}`, and non-recursive user-defined Capitalized components.
   - Functions support both block bodies (`f = (x) => { return x }`) and expression bodies (`f = (x) => (<Card>{x}</Card>)`).
-- **Operators (low → high precedence):** `cond ? a : b`, `||`, `&&`,
-  `== != < > <= >=`, `+ -`, `* / %`, `-x !x typeof x`, `obj.field` / `arr[i]`.
+- **Operators (low → high precedence):** `cond ? a : b`, `??`, `||`, `&&`,
+  `== != < > <= >=`, `+ -`, `* / %`, `-x !x typeof x`, `obj.field` / `obj?.field` /
+  `arr[i]` / `arr?.[i]`.
 - **String & Array dot helpers:**
   - `.length` on arrays and strings
   - String methods: `s.slice(start, end?)` / `s.substring(...)`,
     `s.split(delim)`, `s.includes(sub)`, `s.toLowerCase()`, `s.toUpperCase()`,
     `s.trim()`, `s.startsWith(p)`, `s.endsWith(s)`, `s.replace(a, b)`,
     `s.replaceAll(a, b)`
+<<<<<<< HEAD
   - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`,
     `arr.includes(item)`
   - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`
 - **Iteration (`map`, `filter`, `reduce`):**
   - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`)
+||||||| parent of 4a5a4c6 (feat(lang,ops,runtime): add optional chaining, top-level bindings, HOF sugar, stdlib ops, bundler, and host runtime helpers (0.1.60))
+  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`
+  - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`
+- **Iteration (`map`, `filter`, `reduce`):**
+  - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`)
+=======
+  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`
+  - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`,
+    `Object.entries(o)`, `Array.isArray(x)`, `Math.floor/ceil/round/abs/min/max`
+- **Iteration (`map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`):**
+  - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`); also valid as a
+    void statement (`map((x) => sendHook(x), items)`)
+>>>>>>> 4a5a4c6 (feat(lang,ops,runtime): add optional chaining, top-level bindings, HOF sugar, stdlib ops, bundler, and host runtime helpers (0.1.60))
   - `filter(fn, array)` — parallel 1-arg predicate (`(el) => ...`)
   - `reduce(fn, initial, array)` — sequential 2-arg fold (`(acc, el) => ...`)
+  - `some(fn, array)`, `every(fn, array)`, `find(fn, array)`,
+    `flatMap(fn, array)` — desugared at parse time onto `map`/`filter`/`reduce`
   - Inline arrow functions inside `map`/`filter`/`reduce` **can read outer
     variables/parameters**:
     ```safescript
@@ -116,17 +154,23 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `httpRequest("https://api.example.com/items")` or
   `httpRequest({ host: "api.example.com", method: "POST", path: "/items", headers: { Authorization:`Bearer
   ${token}`}, body: jsonStringify(payload), timeout: 60000, subdomain: "eu" })`
-  → `{ status: number, body: string }`. (`host` or `url` must be a static string
-  literal; `timeout` is in ms, default `60000`. On timeout, returns
-  `{ status: 0, body: "REQUEST_TIMEOUT: ..." }` — always check
-  `if (res.status != 200) { return { error: res.status, body: res.body } }`
-  before calling `jsonParse(res.body)` so timeouts and 5xx pages return
-  structured diagnostics. **Multi-host scripts with different secrets:** an
-  `if (resA.status != 200) { return ... }` branch control-flow-taints all later
-  statements with `resA`'s secret, blocking subsequent `httpRequest` calls to a
-  different host. Either issue independent `httpRequest` calls to all hosts
-  *before* branching on status codes and join the parsed results in memory, or
-  guard with `assert({ condition: resA.status == 200, message: "..." })`.)
+  → `{ status: number, body: string, ok: boolean, error: string }`. (`host` or
+  `url` must be a static string literal; `timeout` is in ms, default `60000`.)
+  On timeout, `ok` is `false`, `error` is `"REQUEST_TIMEOUT"`, and `status` is
+  `0`. Other transport failures (DNS, TLS, connection reset) return `ok: false`
+  with the network error message instead of throwing. Always check
+  `if (!res.ok) { return { error: res.status, body: res.body } }` before calling
+  `jsonParse(res.body)` so timeouts and 5xx pages return structured
+  diagnostics. Hosts may also configure `ExecutionContext.hostHeaders` to inject
+  per-host auth headers strictly on exact declared `host` matches (skipped on
+  `subdomain` and merged after caller headers). **Multi-host scripts with
+  different secrets:** an `if (resA.status != 200) { return ... }` branch
+  control-flow-taints all later statements in `dataFlow` with `resA`'s secret,
+  blocking subsequent `httpRequest` calls to a different host under full
+  non-interference policies. Either issue independent `httpRequest` calls to all
+  hosts *before* branching on status codes and join the parsed results in
+  memory, guard with `assert({ condition: resA.status == 200, message: "..." })`,
+  or inspect `Signature.explicitDataFlow` when checking direct value flow.
 - `assert` **(unary `condition`)**: `assert(x == 42)` or
   `assert({ condition: x == 42, message: "bad x" })` → `{ ok: true }`.
 - `doc`: `doc({ text: "Module docs" })` or
@@ -136,7 +180,10 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
 
 - `jsonParse` / `parseJson` **(unary `text`)**: `jsonParse(str)` → parsed value
   directly (`.value` also supported for legacy compatibility). Auto-repairs
-  invalid backslash escapes.
+  invalid backslash escapes. Throws on invalid JSON.
+- `tryJsonParse` **(unary `text`)**: `tryJsonParse(str)` →
+  `{ ok: boolean, value: any, error: string }`. Never throws; use for untrusted
+  input.
 - `jsonStringify` **(unary `value`)**: `jsonStringify(val)` → `string`.
   (`stringStringify` returns `{ text: string }`.)
 - `typeOf` / `typeof` **(unary `value`)**: returns
@@ -145,6 +192,8 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   (throws on object/array).
 - `len` / `length` **(unary `value`)**: `len(arrOrStr)` or `length(arrOrStr)` → `number` (or `x.length`).
 - `objectKeys` / `keys` **(unary `obj`)**: `keys(obj)` → `string[]`.
+- `objectEntries` / `entries` **(unary `obj`)**: `entries(obj)` /
+  `Object.entries(obj)` → `[string, any][]`.
 - `merge`: `merge({ a: obj1, b: obj2 })` → `{ result: object }` (prefer
   `{ ...obj1, ...obj2 }`).
 - `pick` **(pos `obj, keys`)**: `pick(obj, ["id", "name"])` or
@@ -173,13 +222,31 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
 - `stringReplace` **(pos `haystack, needle, replacement, all?`)**:
   `stringReplace({ haystack, needle, replacement, all: true })` →
   `{ result: string, count: number }`.
-- `stringRegex` **(pos `text, pattern`)**: `stringRegex(str, "id=(\\d+)")` →
-  `{ match: boolean, groups: string[] }`.
+- `stringRegex` **(pos `text, pattern, flags?`)**:
+  `stringRegex(str, "id=(\\d+)", "i")` → `{ match: boolean, groups: string[] }`.
+- `stringRegexReplace` **(pos `text, pattern, replacement, flags?`)**:
+  `stringRegexReplace(str, "[^a-z0-9]", "_")` → `{ result: string }`
+  (ReDoS-guarded; `flags` defaults to `"g"`).
+- `parseUrl` **(unary `url`)**: `parseUrl(url)` →
+  `{ ok, protocol, hostname, port, username, password, pathname, search, href, error }`.
+- `parseNumber` **(pos `text, radix?`)**: `parseNumber("42")` /
+  `parseNumber("ff", 16)` → `{ ok: boolean, value: number }`.
+- **Math (pure):** `mathFloor` (`Math.floor`), `mathCeil` (`Math.ceil`),
+  `mathRound` (`Math.round`), `mathAbs` (`Math.abs`), `mathMin` (`Math.min`),
+  `mathMax` (`Math.max`).
 - `urlEncode` **(unary `text`)**: `urlEncode(str)` → `{ encoded: string }`.
 - `base64urlEncode` **(unary `text`)**: `base64urlEncode(str)` →
   `{ encoded: string }`.
 - `base64urlDecode` **(unary `encoded`)**: `base64urlDecode(b64)` →
-  `{ text: string }`.
+  `{ text: string }` (UTF-8; lossy for arbitrary bytes).
+- `base64Encode` **(unary `text`)**: `base64Encode(str)` →
+  `{ encoded: string }` (standard base64).
+- `base64Decode` **(unary `encoded`)**: `base64Decode(b64)` →
+  `{ ok: boolean, text: string, error: string }` (standard or URL-safe
+  alphabet; non-throwing, fails on invalid UTF-8).
+- `base64DecodedSize` **(unary `encoded`)**: `base64DecodedSize(b64)` →
+  `{ ok: boolean, bytes: number, error: string }` (decoded byte length without
+  UTF-8 decoding; use for binary size checks).
 - `buildMultipartBody`:
   `buildMultipartBody({ fields: { k: "v" }, files: [{ name, filename, content, contentType }] })`
   → `{ body: string, boundary: string }`.
@@ -197,7 +264,15 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
 
 ### Crypto & Source Ops
 
-- `sha256` **(unary `data`)**: `sha256(str)` → `{ hash: string }` (base64url).
+- `sha256` **(unary `data`)**: `sha256(str)` or
+  `sha256({ data: str, encoding: "hex" })` → `{ hash: string }` (`"base64url"`
+  default or `"hex"`).
+- `hmacSha256`: `hmacSha256({ key, data, encoding?, keyEncoding? })` →
+  `{ signature: string }`. `encoding` is `"hex"` (default), `"base64"`, or
+  `"base64url"`. `keyEncoding` is `"utf8"` (default) or `"base64"` (for
+  secrets encoded as base64, e.g. Svix).
+- `timingSafeEqual`: `timingSafeEqual({ a, b })` → `{ equal: boolean }`
+  (constant-time comparison; hashes both inputs before comparing).
 - **Hybrid Post-Quantum (recommended):**
   - `generateHybridKemKeyPair()` → `{ publicKey: string, privateKey: string }` (`X25519 + ML-KEM-768`, marks `env:randomBytes`).
   - `hybridKemPublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
@@ -221,15 +296,32 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   - `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })` → `{ derivedKey: string }`.
 - **Sources:**
   - `timestamp()` → `{ timestamp: number }` (ms; marks `env:timestamp`).
-  - `randomBytes` **(unary `length`)**: `randomBytes(32)` → `{ bytes: string }` (base64url; marks `env:randomBytes`).
+  - `randomBytes` **(unary `length`)**: `randomBytes(32)` or
+    `randomBytes({ length: 32, encoding: "hex" })` → `{ bytes: string }`
+    (`"base64url"` default or `"hex"`; marks `env:randomBytes`).
+- **Dates (UTC, pure):**
+  - `dateIso` **(unary `ms`)**: `dateIso(ms)` →
+    `{ ok: boolean, iso: string, error: string }` (ISO 8601 string).
 
-## 5. Testing (`override`) & Imports
+## 5. Testing (`override`), Imports, Signatures & Hosting
 
 - **Mocking ops or functions with `override`:**
   `override(targetFn, { httpRequest: mockHttp })` returns a rewritten DAG where
   `httpRequest` (even inside transitive callees) is replaced by `mockHttp`. Run
   zero-arg test functions with `safescript test file.ss`.
+- **Local multi-file imports (`bundleProgram`):**
+  `import { helper, defaultLimit } from "./shared.ss"` bundles local `.ss`
+  modules with collision-safe module isolation and imported top-level bindings.
 - **Content-addressed imports (CLI / library):**
   `import helper from "https://example.com/mod.ss" perms { hosts: ["api.example.com"] } hash "sha256:..."`
   (Note: host environments that expose skill functions directly as tools disable
   `import` inside inline `run_safescript` calls.)
+- **Static signatures & policy verification:**
+  `computeSignature` returns `hosts`, `envReads`, `effects` (all `emits` labels,
+  including void calls like `db:write` or `secret:KEY`), `dataFlow` (full
+  non-interference including 1-bit `if`-branch control-flow taint), and
+  `explicitDataFlow` (direct value flow only).
+- **Host runtime helpers:**
+  `hostOp`, `secretOp`, `createGuardOps`, `createRuntime`, and
+  `createHttpHandler` let TypeScript/Deno/browser hosts embed `.ss` modules with
+  declarative routes, auth, keyed locks, and startup static policy checks.

@@ -29,6 +29,8 @@ export type Signature = {
   readonly returnType: TypeExpr | null;
   readonly hosts: ReadonlySet<string>;
   readonly envReads: ReadonlySet<string>;
+  readonly effects: ReadonlySet<string>;
+  readonly explicitDataFlow: ReadonlyMap<string, ReadonlySet<string>>;
   readonly dataFlow: ReadonlyMap<string, ReadonlySet<string>>;
   readonly sources: ReadonlySet<string>;
   readonly memoryBytes: number;
@@ -79,7 +81,9 @@ type AnalysisState = {
   readonly varAmbiguous: Set<string>;
   readonly hosts: Set<string>;
   readonly envReads: Set<string>;
+  readonly effects: Set<string>;
   readonly dataFlow: Map<string, Set<string>>;
+  readonly trackImplicitPc: boolean;
   pcSources: ReadonlySet<string>;
   memoryBytes: number;
   runtimeMs: number;
@@ -1068,10 +1072,9 @@ const analyzeValue = (
       );
       const then_ = analyzeValue(value.then, state, registry, fns, analyzing);
       const else_ = analyzeValue(value.else, state, registry, fns, analyzing);
-      const shape = addExtraToShape(
-        mergeShapes(then_.shape, else_.shape),
-        cond.sources,
-      );
+      const shape = state.trackImplicitPc
+        ? addExtraToShape(mergeShapes(then_.shape, else_.shape), cond.sources)
+        : mergeShapes(then_.shape, else_.shape);
       return {
         sources: collapseShape(shape),
         shape,
@@ -1158,6 +1161,7 @@ const analyzeValue = (
           localFns,
           analyzing,
           paramShapes,
+          state.trackImplicitPc,
         );
         const fnSig = fnRes.sig;
         for (const h of fnSig.hosts) {
@@ -1167,6 +1171,7 @@ const analyzeValue = (
           }
         }
         for (const e of fnSig.envReads) state.envReads.add(e);
+  for (const ef of fnSig.effects) state.effects.add(ef);
         for (const [sink, sources] of fnSig.dataFlow) {
           if (sink === "return") continue;
           addToSink(state, sink, sources);
@@ -1236,6 +1241,7 @@ const analyzeValue = (
           localFns,
           analyzing,
           paramShapes,
+          state.trackImplicitPc,
         ).sig;
         for (const h of fnSig.hosts) {
           state.hosts.add(h);
@@ -1244,6 +1250,7 @@ const analyzeValue = (
           }
         }
         for (const e of fnSig.envReads) state.envReads.add(e);
+  for (const ef of fnSig.effects) state.effects.add(ef);
         for (const [sink, sources] of fnSig.dataFlow) {
           if (sink === "return") continue;
           addToSink(state, sink, sources);
@@ -1266,7 +1273,9 @@ const analyzeValue = (
         ...candResults.map((r) => r.predSources),
         ...capAnalyses.map((c) => c.sources),
       );
-      const outShape = addExtraToShape(array.shape, predTaint);
+      const outShape = state.trackImplicitPc
+        ? addExtraToShape(array.shape, predTaint)
+        : array.shape;
       return {
         sources: collapseShape(outShape),
         shape: outShape,
@@ -1317,6 +1326,7 @@ const analyzeValue = (
           localFns,
           analyzing,
           pass1Shapes,
+          state.trackImplicitPc,
         );
         const accMerged = mergeShapes(initial.shape, pass1.returnShape);
         const pass2Positional = [accMerged, elemShape, ...capShapes];
@@ -1332,6 +1342,7 @@ const analyzeValue = (
           localFns,
           analyzing,
           pass2Shapes,
+          state.trackImplicitPc,
         );
         const fnSig = pass2.sig;
         for (const h of fnSig.hosts) {
@@ -1341,6 +1352,7 @@ const analyzeValue = (
           }
         }
         for (const e of fnSig.envReads) state.envReads.add(e);
+  for (const ef of fnSig.effects) state.effects.add(ef);
         for (const [sink, sources] of fnSig.dataFlow) {
           if (sink === "return") continue;
           addToSink(state, sink, sources);
@@ -1451,7 +1463,14 @@ const analyzeUserCall = (
         paramSizesByName.get(`__arg${idx}`) ??
         one,
   );
-  const fnRes = analyzeFnWithShapes(fn, registry, fns, analyzing, paramShapes);
+  const fnRes = analyzeFnWithShapes(
+    fn,
+    registry,
+    fns,
+    analyzing,
+    paramShapes,
+    state.trackImplicitPc,
+  );
   const fnSig = fnRes.sig;
   for (const h of fnSig.hosts) {
     state.hosts.add(h);
@@ -1460,6 +1479,7 @@ const analyzeUserCall = (
     }
   }
   for (const e of fnSig.envReads) state.envReads.add(e);
+  for (const ef of fnSig.effects) state.effects.add(ef);
   for (const [sink, sources] of fnSig.dataFlow) {
     if (sink === "return") continue;
     addToSink(state, sink, sources);
@@ -1514,7 +1534,8 @@ const opResultSize = (
       return one;
     }
     case "jsonParse":
-    case "parseJson": {
+    case "parseJson":
+    case "tryJsonParse": {
       const textArg = args.find((a) => a.key === "text");
       if (textArg) {
         return analyzeValue(textArg.value, state, registry, fns, analyzing)
@@ -1542,9 +1563,13 @@ const opResultSize = (
     case "urlEncode":
     case "base64urlEncode":
     case "base64urlDecode":
-    case "stringRegex": {
+    case "base64Encode":
+    case "base64Decode":
+    case "stringRegex":
+    case "stringRegexReplace":
+    case "parseUrl": {
       const inputArg = args.find((a) =>
-        ["data", "text", "encoded"].includes(a.key)
+        ["data", "text", "encoded", "url"].includes(a.key)
       );
       if (inputArg) {
         return analyzeValue(inputArg.value, state, registry, fns, analyzing)
@@ -1585,18 +1610,26 @@ const opComplexity = (
 ): ComplexityExpr => {
   switch (opName) {
     case "sha256":
+    case "hmacSha256":
     case "jsonParse":
     case "parseJson":
+    case "tryJsonParse":
     case "jsonStringify":
     case "stringConcat":
     case "stringLower":
     case "urlEncode":
     case "base64urlEncode":
     case "base64urlDecode":
+    case "base64Encode":
+    case "base64Decode":
+    case "base64DecodedSize":
     case "stringIncludes":
     case "arrayIncludes":
     case "indexBy":
     case "stringRegex":
+    case "stringRegexReplace":
+    case "parseUrl":
+    case "parseNumber":
     case "stringSplit":
     case "split":
     case "stringSlice":
@@ -1614,6 +1647,7 @@ const opComplexity = (
           "search",
           "substring",
           "encoded",
+          "url",
         ].includes(a.key)
       );
       if (inputArg) {
@@ -1621,6 +1655,17 @@ const opComplexity = (
           .size;
       }
       return one;
+    }
+    case "timingSafeEqual": {
+      const aArg = args.find((a) => a.key === "a");
+      const bArg = args.find((a) => a.key === "b");
+      const aSize = aArg
+        ? analyzeValue(aArg.value, state, registry, fns, analyzing).size
+        : zero;
+      const bSize = bArg
+        ? analyzeValue(bArg.value, state, registry, fns, analyzing).size
+        : zero;
+      return add(aSize, bSize);
     }
     case "ed25519Sign":
     case "hybridSign":
@@ -1735,6 +1780,7 @@ const analyzeCall = (
   );
 
   const emitted: ReadonlySet<string> = manifest.emits ?? new Set();
+  for (const ef of emitted) state.effects.add(ef);
 
   if (manifest.emitsShape) {
     const shape = labelShapeToValueShape(
@@ -1958,7 +2004,9 @@ const analyzeStatements = (
         const preRt = state.runtimeMs;
         const preDisk = state.diskBytes;
         const prePc = state.pcSources;
-        const branchPc = unionSources(prePc, cond.sources);
+        const branchPc = state.trackImplicitPc
+          ? unionSources(prePc, cond.sources)
+          : prePc;
 
         const preVars = new Map(
           [...state.varSources.entries()].map(([k, v]) =>
@@ -2098,6 +2146,7 @@ const analyzeFnWithShapes = (
   fns: FnMap,
   analyzing?: Set<string>,
   paramShapes?: ReadonlyMap<string, ValueShape>,
+  trackImplicitPc = true,
 ): { readonly sig: Signature; readonly returnShape: ValueShape } => {
   const stack = analyzing ?? new Set<string>();
   if (stack.has(fn.name)) {
@@ -2113,7 +2162,9 @@ const analyzeFnWithShapes = (
     varAmbiguous: new Set(),
     hosts: new Set(),
     envReads: new Set(),
+    effects: new Set(),
     dataFlow: new Map(),
+    trackImplicitPc,
     pcSources: new Set(),
     memoryBytes: 0,
     runtimeMs: 0,
@@ -2153,6 +2204,8 @@ const analyzeFnWithShapes = (
         returnType: fn.returnType,
         hosts: state.hosts,
         envReads: state.envReads,
+        effects: state.effects,
+        explicitDataFlow: state.dataFlow,
         dataFlow: state.dataFlow,
         sources: returnAnalysis.sources,
         memoryBytes: state.memoryBytes,
@@ -2167,13 +2220,6 @@ const analyzeFnWithShapes = (
   }
 };
 
-const analyzeFn = (
-  fn: FnDef,
-  registry: ReadonlyMap<string, OpEntry>,
-  fns: FnMap,
-  analyzing?: Set<string>,
-): Signature => analyzeFnWithShapes(fn, registry, fns, analyzing).sig;
-
 export const computeSignature = (
   program: Program,
   functionName: string,
@@ -2183,7 +2229,16 @@ export const computeSignature = (
   if (!fn) throw new Error(`Function '${functionName}' not found`);
   validateProgramSemantics(program, [fn]);
   const fns: FnMap = new Map(program.functions.map((f) => [f.name, f]));
-  return analyzeFn(fn, registry, fns);
+  const full = analyzeFnWithShapes(fn, registry, fns, undefined, undefined, true).sig;
+  const explicit = analyzeFnWithShapes(
+    fn,
+    registry,
+    fns,
+    undefined,
+    undefined,
+    false,
+  ).sig;
+  return { ...full, explicitDataFlow: explicit.dataFlow };
 };
 
 export type HostPolicyViolation = {

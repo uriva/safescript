@@ -25,20 +25,24 @@ const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
     bytes.byteOffset + bytes.byteLength,
   ) as ArrayBuffer;
 
-const base64urlEncodeBytes = (bytes: Uint8Array): string => {
+const encodeBase64 = (bytes: Uint8Array, urlSafe: boolean): string => {
   const chunkSize = 8192;
   const chunks: string[] = [];
   for (let i = 0; i < bytes.length; i += chunkSize) {
     chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
   }
-  return btoa(chunks.join(""))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  const raw = btoa(chunks.join(""));
+  return urlSafe
+    ? raw.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+    : raw;
 };
 
+const base64urlEncodeBytes = (bytes: Uint8Array): string =>
+  encodeBase64(bytes, true);
+
 const base64urlDecodeBytes = (str: string): Uint8Array => {
-  const padded = str.replace(/-/g, "+").replace(/_/g, "/");
+  const normalized = str.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -46,6 +50,64 @@ const base64urlDecodeBytes = (str: string): Uint8Array => {
   }
   return bytes;
 };
+
+const bytesToHex = (bytes: Uint8Array): string =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+export const hmacSha256 = op({
+  input: z.object({
+    key: z.string(),
+    data: z.string(),
+    encoding: z.enum(["hex", "base64", "base64url"]).optional(),
+    keyEncoding: z.enum(["utf8", "base64"]).optional(),
+  }),
+  output: z.object({ signature: z.string() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 4096, runtimeMs: 5, diskBytes: 0 },
+  run: async ({ key, data, encoding, keyEncoding }) => {
+    const encoder = new TextEncoder();
+    const keyBytes = keyEncoding === "base64"
+      ? base64urlDecodeBytes(key)
+      : encoder.encode(key);
+    const cryptoKey = await crypto.subtle.importKey(
+      "raw",
+      toArrayBuffer(keyBytes),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = new Uint8Array(
+      await crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(data)),
+    );
+    return {
+      signature: encoding === "base64url"
+        ? base64urlEncodeBytes(signature)
+        : encoding === "base64"
+        ? encodeBase64(signature, false)
+        : bytesToHex(signature),
+    };
+  },
+});
+
+export const timingSafeEqual = op({
+  input: z.object({ a: z.string(), b: z.string() }),
+  output: z.object({ equal: z.boolean() }),
+  tags: ["crypto"],
+  resources: { memoryBytes: 1024, runtimeMs: 5, diskBytes: 0 },
+  run: async ({ a, b }) => {
+    const encoder = new TextEncoder();
+    const hash = async (value: string) =>
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", encoder.encode(value)),
+      );
+    const [ha, hb] = await Promise.all([hash(a), hash(b)]);
+    const diff = ha.reduce(
+      (acc, byte, idx) => acc | (byte ^ (hb[idx] ?? 0)),
+      ha.length ^ hb.length,
+    );
+    return { equal: diff === 0 };
+  },
+});
 
 export const generateEd25519KeyPair = op({
   input: z.object({}),

@@ -349,6 +349,8 @@ Deno.test("httpRequest - default timeout is 60s and handles both native TimeoutE
   assertEquals(timeoutResult, {
     status: 0,
     body: "REQUEST_TIMEOUT: The request timed out after 50ms.",
+    ok: false,
+    error: "REQUEST_TIMEOUT",
   });
 
   const abortResult = await runWithContext(
@@ -375,6 +377,8 @@ Deno.test("httpRequest - default timeout is 60s and handles both native TimeoutE
   assertEquals(abortResult, {
     status: 0,
     body: "REQUEST_TIMEOUT: The request timed out after 50ms.",
+    ok: false,
+    error: "REQUEST_TIMEOUT",
   });
 });
 

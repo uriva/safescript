@@ -31,8 +31,18 @@ export type GraphNode =
       { readonly key: string; readonly value: NodeId }
     >;
   }
-  | { readonly kind: "field"; readonly base: NodeId; readonly field: string }
-  | { readonly kind: "index"; readonly base: NodeId; readonly index: NodeId }
+  | {
+    readonly kind: "field";
+    readonly base: NodeId;
+    readonly field: string;
+    readonly optional?: boolean;
+  }
+  | {
+    readonly kind: "index";
+    readonly base: NodeId;
+    readonly index: NodeId;
+    readonly optional?: boolean;
+  }
   | {
     readonly kind: "binary";
     readonly op: BinaryOp;
@@ -196,12 +206,22 @@ const buildValue = (
     }
     case "dot_access": {
       const base = buildValue(v.base, b, fns, reps, cache, building);
-      return addNode(b, { kind: "field", base, field: v.field });
+      return addNode(b, {
+        kind: "field",
+        base,
+        field: v.field,
+        ...(v.optional ? { optional: true } : {}),
+      });
     }
     case "index_access": {
       const base = buildValue(v.base, b, fns, reps, cache, building);
       const index = buildValue(v.index, b, fns, reps, cache, building);
-      return addNode(b, { kind: "index", base, index });
+      return addNode(b, {
+        kind: "index",
+        base,
+        index,
+        ...(v.optional ? { optional: true } : {}),
+      });
     }
     case "array": {
       const elements = v.elements.map((e) =>

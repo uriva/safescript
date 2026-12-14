@@ -1,8 +1,8 @@
 import { z } from "zod/v4";
-import type { ImportDecl, Program, Value } from "./ast.ts";
+import type { Program, Value } from "./ast.ts";
 import type { Signature } from "./signature.ts";
 import type { OpEntry } from "./registry.ts";
-import type { DagOp, ExecutionContext, Manifest } from "../types.ts";
+import type { DagOp, Manifest } from "../types.ts";
 import { getContext } from "../context.ts";
 import { builtinRegistry } from "./registry.ts";
 import { computeSignature } from "./signature.ts";
@@ -155,9 +155,10 @@ const manifestFromSignature = (sig: Signature): Manifest => {
   if (sig.envReads.has("timestamp")) tags.add("time");
   if (sig.envReads.has("randomBytes")) tags.add("random");
   if (tags.size === 0) tags.add("pure");
-  const emits = new Set<string>(
-    [...sig.sources].filter((s) => !s.startsWith("param:")),
-  );
+  const emits = new Set<string>([
+    ...[...sig.sources].filter((s) => !s.startsWith("param:")),
+    ...sig.effects,
+  ]);
   return {
     tags,
     hosts: sig.hosts,

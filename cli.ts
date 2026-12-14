@@ -1,6 +1,7 @@
 import {
   builtinRegistry,
   builtinUnaryFields,
+  bundleProgram,
   computeSignature,
   interpret,
   parse,
@@ -13,11 +14,8 @@ import type {
   DocAnnotation,
   ExecutionContext,
   FnDef,
-  ImportDecl,
   OpEntry,
   Program,
-  Statement,
-  Value,
 } from "./mod.ts";
 
 const USAGE = `safescript — run .ss programs from the command line
@@ -107,253 +105,6 @@ const resolveSourceLocation = (importerPath: string, spec: string): string =>
     ? spec
     : new URL(spec, `file://${importerPath}`).pathname;
 
-const isLocalUnpinnedImport = (imp: ImportDecl): boolean =>
-  !imp.hash && (imp.source.startsWith(".") || imp.source.startsWith("/"));
-
-const nextLambdaOffset = (fns: readonly FnDef[]): number =>
-  fns.reduce((max, fn) => {
-    const match = /^__lambda_(\d+)$/.exec(fn.name);
-    return match ? Math.max(max, Number(match[1]) + 1) : max;
-  }, 0);
-
-const renameLambdaIdent = (offset: number) => (name: string): string => {
-  const match = /^__lambda_(\d+)$/.exec(name);
-  return match && offset > 0 ? `__lambda_${Number(match[1]) + offset}` : name;
-};
-
-const shiftValueLambdas = (v: Value, rename: (n: string) => string): Value => {
-  switch (v.kind) {
-    case "string":
-    case "number":
-    case "boolean":
-    case "null":
-    case "undefined":
-      return v;
-    case "reference":
-      return { ...v, name: rename(v.name) };
-    case "dot_access":
-      return { ...v, base: shiftValueLambdas(v.base, rename) };
-    case "index_access":
-      return {
-        ...v,
-        base: shiftValueLambdas(v.base, rename),
-        index: shiftValueLambdas(v.index, rename),
-      };
-    case "array":
-      return {
-        ...v,
-        elements: v.elements.map((el) => shiftValueLambdas(el, rename)),
-      };
-    case "object":
-      return {
-        ...v,
-        fields: v.fields.map((f) => ({
-          ...f,
-          value: shiftValueLambdas(f.value, rename),
-        })),
-      };
-    case "call":
-      return {
-        ...v,
-        args: v.args.map((a) => ({
-          ...a,
-          value: shiftValueLambdas(a.value, rename),
-        })),
-      };
-    case "user_call":
-      return {
-        ...v,
-        fn: rename(v.fn),
-        args: v.args.map((a) => ({
-          ...a,
-          value: shiftValueLambdas(a.value, rename),
-        })),
-      };
-    case "binary_op":
-      return {
-        ...v,
-        left: shiftValueLambdas(v.left, rename),
-        right: shiftValueLambdas(v.right, rename),
-      };
-    case "unary_op":
-      return { ...v, operand: shiftValueLambdas(v.operand, rename) };
-    case "ternary":
-      return {
-        ...v,
-        condition: shiftValueLambdas(v.condition, rename),
-        then: shiftValueLambdas(v.then, rename),
-        else: shiftValueLambdas(v.else, rename),
-      };
-    case "map":
-    case "filter":
-      return {
-        ...v,
-        fn: shiftValueLambdas(v.fn, rename),
-        array: shiftValueLambdas(v.array, rename),
-        ...(v.captures
-          ? {
-            captures: v.captures.map((c) => ({
-              ...c,
-              value: shiftValueLambdas(c.value, rename),
-            })),
-          }
-          : {}),
-      };
-    case "reduce":
-      return {
-        ...v,
-        fn: shiftValueLambdas(v.fn, rename),
-        initial: shiftValueLambdas(v.initial, rename),
-        array: shiftValueLambdas(v.array, rename),
-        ...(v.captures
-          ? {
-            captures: v.captures.map((c) => ({
-              ...c,
-              value: shiftValueLambdas(c.value, rename),
-            })),
-          }
-          : {}),
-      };
-    case "override":
-      return {
-        ...v,
-        target: rename(v.target),
-        replacements: v.replacements.map((r) => ({
-          ...r,
-          value: rename(r.value),
-        })),
-      };
-    case "dag_call":
-      return {
-        ...v,
-        fn: shiftValueLambdas(v.fn, rename),
-        args: v.args.map((a) => ({
-          ...a,
-          value: shiftValueLambdas(a.value, rename),
-        })),
-      };
-  }
-};
-
-const shiftStmtLambdas = (
-  stmt: Statement,
-  rename: (n: string) => string,
-): Statement => {
-  switch (stmt.kind) {
-    case "assignment":
-      return {
-        ...stmt,
-        name: rename(stmt.name),
-        value: shiftValueLambdas(stmt.value, rename),
-      };
-    case "void_call":
-      return {
-        ...stmt,
-        call: {
-          ...stmt.call,
-          args: stmt.call.args.map((a) => ({
-            ...a,
-            value: shiftValueLambdas(a.value, rename),
-          })),
-        },
-      };
-    case "user_void_call":
-      return {
-        ...stmt,
-        fn: rename(stmt.fn),
-        args: stmt.args.map((a) => ({
-          ...a,
-          value: shiftValueLambdas(a.value, rename),
-        })),
-      };
-    case "if_else":
-      return {
-        ...stmt,
-        condition: shiftValueLambdas(stmt.condition, rename),
-        then: stmt.then.map((s) => shiftStmtLambdas(s, rename)),
-        else: stmt.else
-          ? stmt.else.map((s) => shiftStmtLambdas(s, rename))
-          : null,
-      };
-    case "return":
-      return { ...stmt, value: shiftValueLambdas(stmt.value, rename) };
-  }
-};
-
-const shiftFunctionsLambdas = (
-  fns: readonly FnDef[],
-  offset: number,
-): readonly FnDef[] => {
-  if (offset === 0) return fns;
-  const rename = renameLambdaIdent(offset);
-  return fns.map((fn) => ({
-    ...fn,
-    name: rename(fn.name),
-    body: fn.body.map((s) => shiftStmtLambdas(s, rename)),
-    returnValue: shiftValueLambdas(fn.returnValue, rename),
-  }));
-};
-
-const bundleLocalImports = async (
-  sourcePath: string,
-  visited: ReadonlySet<string>,
-): Promise<{
-  readonly ownFunctions: readonly FnDef[];
-  readonly program: Program;
-}> => {
-  const source = await readFile(sourcePath);
-  const rawProgram = parse(tokenize(source), builtinUnaryFields);
-  const localImports = rawProgram.imports.filter(isLocalUnpinnedImport);
-  const pinnedImports = rawProgram.imports.filter(
-    (imp) => !isLocalUnpinnedImport(imp),
-  );
-  const nextVisited = new Set([...visited, sourcePath]);
-
-  const merged = await localImports.reduce<
-    Promise<{
-      readonly functions: readonly FnDef[];
-      readonly imports: readonly ImportDecl[];
-    }>
-  >(
-    async (accPromise, imp) => {
-      const acc = await accPromise;
-      const depPath = resolveSourceLocation(sourcePath, imp.source);
-      if (nextVisited.has(depPath)) {
-        throw new Error(`Circular import detected: '${imp.source}'`);
-      }
-      const dep = await bundleLocalImports(depPath, nextVisited);
-      imp.names.forEach((name) => {
-        if (!dep.program.functions.some((f) => f.name === name)) {
-          throw new Error(`Import '${name}' not found in ${imp.source}`);
-        }
-      });
-      const shiftedFns = shiftFunctionsLambdas(
-        dep.program.functions,
-        nextLambdaOffset(acc.functions),
-      );
-      const existingNames = new Set(acc.functions.map((f) => f.name));
-      const newFns = shiftedFns.filter((f) => !existingNames.has(f.name));
-      return {
-        functions: [...acc.functions, ...newFns],
-        imports: [...acc.imports, ...dep.program.imports],
-      };
-    },
-    Promise.resolve({
-      functions: rawProgram.functions,
-      imports: pinnedImports,
-    }),
-  );
-
-  return {
-    ownFunctions: rawProgram.functions,
-    program: {
-      imports: merged.imports,
-      functions: merged.functions,
-      docs: rawProgram.docs,
-    },
-  };
-};
-
 const loadCliProgram = async (
   sourcePath: string,
 ): Promise<{
@@ -361,9 +112,13 @@ const loadCliProgram = async (
   readonly program: Program;
   readonly registry: ReadonlyMap<string, OpEntry>;
 }> => {
-  const { ownFunctions, program } = await bundleLocalImports(
+  const { ownFunctions, program } = await bundleProgram(
     sourcePath,
-    new Set(),
+    async (spec, fromPath) => {
+      const path = fromPath ? resolveSourceLocation(fromPath, spec) : spec;
+      return { path, source: await readFile(path) };
+    },
+    builtinUnaryFields,
   );
   const fetchSource = async (spec: string): Promise<string> => {
     const loc = resolveSourceLocation(sourcePath, spec);

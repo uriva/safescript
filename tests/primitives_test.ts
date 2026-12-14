@@ -1,0 +1,586 @@
+import { assertEquals, assertThrows } from "@std/assert";
+import { z } from "zod/v4";
+import {
+  base64Decode,
+  base64DecodedSize,
+  base64Encode,
+  builtinRegistry,
+  builtinUnaryFields,
+  bundleProgram,
+  computeSignature,
+  createGuardOps,
+  createHttpHandler,
+  createRuntime,
+  dateIso,
+  hmacSha256,
+  hostOp,
+  httpRequest,
+  interpret,
+  op,
+  parse,
+  parseNumber,
+  parseUrl,
+  randomBytes,
+  secretOp,
+  sha256,
+  stringRegex,
+  stringRegexReplace,
+  timingSafeEqual,
+  tokenize,
+  toPython,
+  toTypescript,
+  tryJsonParse,
+} from "../mod.ts";
+import type { ExecutionContext, OpEntry } from "../mod.ts";
+import { runWithContext } from "../src/context.ts";
+
+const parseSource = (source: string) =>
+  parse(tokenize(source), builtinUnaryFields);
+
+const dummyCtx: ExecutionContext = { fetch: fetch };
+
+Deno.test("sha256 supports hex encoding and preserves default base64url", async () => {
+  const hex = await sha256.run({ data: "hello", encoding: "hex" });
+  assertEquals(
+    hex.hash,
+    "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+  );
+  const b64u = await sha256.run({ data: "hello" });
+  assertEquals(b64u.hash, "LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ");
+});
+
+Deno.test("hmacSha256 supports hex, base64url, and Svix-style base64 keys/sigs", async () => {
+  const hex = await hmacSha256.run({ key: "secret", data: "payload" });
+  assertEquals(
+    hex.signature,
+    "b82fcb791acec57859b989b430a826488ce2e479fdf92326bd0a2e8375a42ba4",
+  );
+  const b64 = await hmacSha256.run({
+    key: "secret",
+    data: "payload",
+    encoding: "base64url",
+  });
+  assertEquals(b64.signature, "uC_LeRrOxXhZuYm0MKgmSIzi5Hn9-SMmvQoug3WkK6Q");
+  const svix = await hmacSha256.run({
+    key: btoa("secret"),
+    data: "payload",
+    encoding: "base64",
+    keyEncoding: "base64",
+  });
+  assertEquals(svix.signature, "uC/LeRrOxXhZuYm0MKgmSIzi5Hn9+SMmvQoug3WkK6Q=");
+});
+
+Deno.test("timingSafeEqual compares equal and unequal strings", async () => {
+  assertEquals(await timingSafeEqual.run({ a: "abc", b: "abc" }), {
+    equal: true,
+  });
+  assertEquals(await timingSafeEqual.run({ a: "abc", b: "abd" }), {
+    equal: false,
+  });
+  assertEquals(await timingSafeEqual.run({ a: "abc", b: "abcdef" }), {
+    equal: false,
+  });
+});
+
+Deno.test("base64Encode/base64Decode/base64DecodedSize handle unicode and invalid input", async () => {
+  const { encoded } = await base64Encode.run({ text: "hello ✓" });
+  assertEquals(encoded, "aGVsbG8g4pyT");
+  assertEquals(await base64Decode.run({ encoded }), {
+    ok: true,
+    text: "hello ✓",
+    error: "",
+  });
+  assertEquals(await base64DecodedSize.run({ encoded }), {
+    ok: true,
+    bytes: 9,
+    error: "",
+  });
+  const bad = await base64Decode.run({ encoded: "!!!" });
+  assertEquals(bad.ok, false);
+});
+
+Deno.test("tryJsonParse parses valid and reports invalid JSON", async () => {
+  assertEquals(await tryJsonParse.run({ text: '{"a":1}' }), {
+    ok: true,
+    value: { a: 1 },
+    error: "",
+  });
+  const bad = await tryJsonParse.run({ text: "not json" });
+  assertEquals(bad.ok, false);
+  assertEquals(bad.value, null);
+  assertEquals(bad.error.length > 0, true);
+});
+
+Deno.test("dateIso formats UTC ISO strings and handles NaN", async () => {
+  assertEquals(await dateIso.run({ ms: 0 }), {
+    ok: true,
+    iso: "1970-01-01T00:00:00.000Z",
+    error: "",
+  });
+  assertEquals((await dateIso.run({ ms: NaN })).ok, false);
+});
+
+Deno.test("randomBytes supports hex encoding and tracks env:randomBytes", async () => {
+  const { bytes } = await randomBytes.run({ length: 16, encoding: "hex" });
+  assertEquals(bytes.length, 32);
+  assertEquals(/^[0-9a-f]+$/.test(bytes), true);
+  const prog = parseSource(`gen = () => randomBytes({ length: 16, encoding: "hex" }).bytes`);
+  const sig = computeSignature(prog, "gen", builtinRegistry);
+  assertEquals(sig.envReads.has("randomBytes"), true);
+});
+
+Deno.test("httpRequest returns ok:false instead of throwing on network failure", async () => {
+  const req = httpRequest("api.example.com");
+  const result = await runWithContext(
+    {
+      fetch: () => Promise.reject(new Error("dns failure")),
+    } as ExecutionContext,
+    () => req.run({ path: "/", method: "GET" }),
+  );
+  assertEquals(result, {
+    status: 0,
+    body: "",
+    ok: false,
+    error: "dns failure",
+  });
+});
+
+Deno.test("parseUrl, parseNumber, stringRegex flags, and stringRegexReplace", async () => {
+  const u = await parseUrl.run({ url: "https://example.com:8443/hook?x=1" });
+  assertEquals(u.ok, true);
+  assertEquals(u.protocol, "https:");
+  assertEquals(u.hostname, "example.com");
+  assertEquals(u.port, "8443");
+  assertEquals((await parseUrl.run({ url: "not a url" })).ok, false);
+
+  assertEquals(await parseNumber.run({ text: "42" }), { ok: true, value: 42 });
+  assertEquals(await parseNumber.run({ text: "ff", radix: 16 }), {
+    ok: true,
+    value: 255,
+  });
+  assertEquals(await parseNumber.run({ text: "12zz", radix: 16 }), {
+    ok: false,
+    value: 0,
+  });
+
+  const re = await stringRegex.run({
+    text: "Verify YOUR Email",
+    pattern: "verify your email",
+    flags: "i",
+  });
+  assertEquals(re.match, true);
+
+  const rep = await stringRegexReplace.run({
+    text: "foo..bar!!",
+    pattern: "[^a-z0-9]",
+    replacement: "_",
+  });
+  assertEquals(rep.result, "foo__bar__");
+});
+
+Deno.test("order-independent top-level value bindings with cross-references", async () => {
+  const prog = parseSource(`
+    main = (local: string) => ({
+      address: \`\${local}@\${domain}\`,
+      day: limits.day,
+      monthMs,
+      keywords,
+      shadowed: shadowTest(99),
+    })
+
+    shadowTest = (domain: number) => domain + 1
+
+    dayMs = 24 * 60 * 60 * 1000
+    monthMs = 30 * dayMs
+    domain = "example.com"
+    limits = { day: 20, month: 100 }
+    keywords = ["support", "admin"]
+  `);
+  assertEquals(await interpret(prog, "main", { local: "bot" }, dummyCtx), {
+    address: "bot@example.com",
+    day: 20,
+    monthMs: 2592000000,
+    keywords: ["support", "admin"],
+    shadowed: 100,
+  });
+});
+
+Deno.test("top-level bindings reject duplicates, cycles, and non-constant calls", () => {
+  assertThrows(
+    () => parseSource(`a = 1\na = 2\nmain = () => a`),
+    Error,
+    "Duplicate top-level binding 'a'",
+  );
+  assertThrows(
+    () => parseSource(`a = b + 1\nb = a + 1\nmain = () => a`),
+    Error,
+    "Circular top-level binding",
+  );
+  assertThrows(
+    () => parseSource(`a = other()\nother = () => 1\nmain = () => a`),
+    Error,
+    "must be a pure constant expression",
+  );
+});
+
+Deno.test("optional chaining (?. and ?.[]) works in interpret and transpilers", async () => {
+  const prog = parseSource(`
+    main = (obj) => ({
+      email: obj?.user?.email ?? "none",
+      first: obj?.items?.[0] ?? "empty",
+      nested: obj?.missing?.[1]?.name ?? "fallback",
+    })
+  `);
+  assertEquals(
+    await interpret(
+      prog,
+      "main",
+      { obj: { user: { email: "a@b.com" }, items: ["x"] } },
+      dummyCtx,
+    ),
+    { email: "a@b.com", first: "x", nested: "fallback" },
+  );
+  assertEquals(
+    await interpret(prog, "main", { obj: null }, dummyCtx),
+    { email: "none", first: "empty", nested: "fallback" },
+  );
+  const ts = toTypescript(prog, "main");
+  assertEquals(ts.includes("_getIndex"), true);
+  const py = toPython(prog, "main");
+  assertEquals(py.includes("_get_index"), true);
+});
+
+Deno.test("some, every, find, flatMap, Math.*, Object.entries, Array.isArray", async () => {
+  const prog = parseSource(`
+    main = (nums, obj, threshold) => ({
+      hasBig: some((n) => n > threshold, nums),
+      allPos: every((n) => n > 0, nums),
+      emptyEvery: every((n) => n > 0, []),
+      firstBig: find((n) => n > threshold, nums),
+      doubled: flatMap((n) => [n, n * 2], nums),
+      floored: Math.floor(1797219696976 / 86400000) * 86400000,
+      bounded: Math.max(1, Math.min(10, Math.abs(-5))),
+      isArr: Array.isArray(nums),
+      notArr: Array.isArray(obj),
+      entries: Object.entries(obj),
+    })
+  `);
+  assertEquals(
+    await interpret(
+      prog,
+      "main",
+      { nums: [1, 3, 5], obj: { a: 1, b: 2 }, threshold: 4 },
+      dummyCtx,
+    ),
+    {
+      hasBig: true,
+      allPos: true,
+      emptyEvery: true,
+      firstBig: 5,
+      doubled: [1, 2, 3, 6, 5, 10],
+      floored: 1797206400000,
+      bounded: 5,
+      isArr: true,
+      notArr: false,
+      entries: [["a", 1], ["b", 2]],
+    },
+  );
+});
+
+Deno.test("bundleProgram isolates module-private helpers and imports constants", async () => {
+  const files: Record<string, string> = {
+    "/app/shared.ss": `
+      defaultLimit = 42
+      normalize = (s: string) => s.trim()
+      formatShared = (s: string) => normalize(s)
+    `,
+    "/app/other.ss": `
+      normalize = (s: string) => s.toUpperCase()
+      formatOther = (s: string) => normalize(s)
+    `,
+    "/app/main.ss": `
+      import { defaultLimit, formatShared } from "./shared.ss"
+      import { formatOther } from "./other.ss"
+      run = (s: string) => ({
+        limit: defaultLimit,
+        a: formatShared(s),
+        b: formatOther(s),
+      })
+    `,
+  };
+  const { program } = await bundleProgram(
+    "/app/main.ss",
+    (spec, fromPath) => {
+      const path = fromPath
+        ? new URL(spec, `file://${fromPath}`).pathname
+        : spec;
+      const source = files[path];
+      if (!source) return Promise.reject(new Error(`Missing ${path}`));
+      return Promise.resolve({ path, source });
+    },
+  );
+  assertEquals(
+    await interpret(program, "run", { s: "  hi  " }, dummyCtx),
+    { limit: 42, a: "hi", b: "  HI  " },
+  );
+});
+
+Deno.test("bundleProgram supports cross-module derived constants and trailing commas", async () => {
+  const files: Record<string, string> = {
+    "/app/base.ss": `
+      dayMs = 24 * 60 * 60 * 1000
+      double = (n: number) => n * 2
+    `,
+    "/app/main.ss": `
+      import {
+        dayMs,
+        double,
+      } from "./base.ss"
+      weekMs = 7 * dayMs
+      run = () => ({
+        weekMs,
+        doubled: double(3),
+      })
+    `,
+  };
+  const { program } = await bundleProgram(
+    "/app/main.ss",
+    (spec, fromPath) => {
+      const path = fromPath
+        ? new URL(spec, `file://${fromPath}`).pathname
+        : spec;
+      return Promise.resolve({ path, source: files[path] });
+    },
+  );
+  assertEquals(await interpret(program, "run", {}, dummyCtx), {
+    weekMs: 604800000,
+    doubled: 6,
+  });
+});
+
+Deno.test("Signature.effects captures emits from void host op calls", () => {
+  const dbWrite = op({
+    input: z.object({ id: z.string() }),
+    output: z.object({ ok: z.literal(true) }),
+    tags: ["pure"],
+    emits: ["db:write"],
+    resources: { memoryBytes: 128, runtimeMs: 1, diskBytes: 0 },
+    run: () => Promise.resolve({ ok: true as const }),
+  });
+  const reg = new Map<string, OpEntry>([
+    ...builtinRegistry.entries(),
+    ["dbWrite", { staticFields: new Set(), unaryField: null, create: () => dbWrite }],
+  ]);
+  const prog = parseSource(`
+    writer = (id: string) => {
+      dbWrite({ id, })
+      return { saved: true }
+    }
+    reader = (id: string) => ({ id })
+  `);
+  const wSig = computeSignature(prog, "writer", reg);
+  const rSig = computeSignature(prog, "reader", reg);
+  assertEquals(wSig.effects.has("db:write"), true);
+  assertEquals(rSig.effects.has("db:write"), false);
+});
+
+Deno.test("contextual keywords (from, hash, perms) and void map statements work everywhere", async () => {
+  const seen: string[] = [];
+  const logOp = op({
+    input: z.object({ item: z.string() }),
+    output: z.object({ ok: z.literal(true) }),
+    tags: ["pure"],
+    emits: ["log:write"],
+    resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+    run: ({ item }) => {
+      seen.push(item);
+      return Promise.resolve({ ok: true as const });
+    },
+  });
+  const reg = new Map<string, OpEntry>([
+    ...builtinRegistry.entries(),
+    ["logItem", { staticFields: new Set(), unaryField: "item", create: () => logOp }],
+  ]);
+  const prog = parse(
+    tokenize(`
+      format = (from: string, items: string[]) => {
+        hash = sha256({ data: from, encoding: "hex" }).hash
+        perms = "read"
+        map((x) => logItem(x), items)
+        return { from, hash, perms }
+      }
+    `),
+    new Map([...builtinUnaryFields.entries(), ["logItem", "item"]]),
+  );
+  const res = await interpret(
+    prog,
+    "format",
+    { from: "alice@example.com", items: ["a", "b"] },
+    dummyCtx,
+    reg,
+  );
+  assertEquals(seen, ["a", "b"]);
+  assertEquals((res as { from: string; perms: string }).from, "alice@example.com");
+  assertEquals((res as { from: string; perms: string }).perms, "read");
+  const sig = computeSignature(prog, "format", reg);
+  assertEquals(sig.effects.has("log:write"), true);
+  // Python transpilation escapes `from` safely
+  const py = toPython(prog, "format");
+  assertEquals(py.includes("_ss_from"), true);
+});
+
+Deno.test("Signature.explicitDataFlow separates direct data flow from 1-bit PC control-flow taint", () => {
+  const secretReader = op({
+    input: z.object({}),
+    output: z.object({ value: z.string() }),
+    tags: ["pure"],
+    emits: ["secret:HOOK_KEY"],
+    resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
+    run: () => Promise.resolve({ value: "top-secret" }),
+  });
+  const reg = new Map<string, OpEntry>([
+    ...builtinRegistry.entries(),
+    ["readHookKey", { staticFields: new Set(), unaryField: null, create: () => secretReader }],
+  ]);
+  const prog = parseSource(`
+    handle = (sig: string, body: string) => {
+      sec = readHookKey().value
+      expected = hmacSha256({ key: sec, data: body }).signature
+      if !timingSafeEqual(sig, expected).equal {
+        return { ok: false }
+      }
+      httpRequest({ host: "api.example.com", method: "POST", path: "/ok", body })
+      return { ok: true }
+    }
+  `);
+  const s = computeSignature(prog, "handle", reg);
+  // Full non-interference dataFlow includes 1-bit PC taint from the auth branch
+  assertEquals(s.dataFlow.get("host:api.example.com")?.has("secret:HOOK_KEY"), true);
+  // explicitDataFlow proves the secret itself is NEVER transmitted to the host or returned!
+  assertEquals(s.explicitDataFlow.get("host:api.example.com")?.has("secret:HOOK_KEY") ?? false, false);
+  assertEquals(s.explicitDataFlow.get("return")?.has("secret:HOOK_KEY") ?? false, false);
+});
+
+Deno.test("ExecutionContext.hostHeaders injects auth strictly for exact declared host", async () => {
+  const seenHeaders: Array<{ url: string; auth: string | null }> = [];
+  const mockFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
+    seenHeaders.push({ url: String(input), auth: h.get("authorization") });
+    return Promise.resolve(new Response("ok", { status: 200 }));
+  }) as typeof fetch;
+
+  const prog = parseSource(`
+    callBoth = () => {
+      a = httpRequest({ host: "api.resend.com", path: "/emails", headers: { Authorization: "spoof" } })
+      b = httpRequest({ host: "other.example.com", path: "/ping" })
+      c = httpRequest({ host: "api.resend.com", subdomain: "evil", path: "/x" })
+      return { a: a.status, b: b.status, c: c.status }
+    }
+  `);
+  await interpret(prog, "callBoth", {}, {
+    fetch: mockFetch,
+    hostHeaders: { "api.resend.com": { Authorization: "Bearer real-secret" } },
+  });
+  assertEquals(seenHeaders, [
+    { url: "https://api.resend.com/emails", auth: "Bearer real-secret" },
+    { url: "https://other.example.com/ping", auth: null },
+    { url: "https://evil.api.resend.com/x", auth: null },
+  ]);
+});
+
+Deno.test("createRuntime, hostOp, secretOp, createGuardOps, and createHttpHandler", async () => {
+  const guards = createGuardOps();
+  const files: Record<string, string> = {
+    "/app/routes.ss": `
+      routes = () => [
+        { method: "POST", path: "/items/:id", module: "handlers.ss", fn: "create", auth: "token", lock: "item:{id}", hosts: ["api.example.com"], secrets: ["SIGNING_KEY"] },
+        { method: "GET", path: "/items/:id", module: "handlers.ss", fn: "read", auth: "none", readOnly: true },
+      ]
+    `,
+    "/app/auth.ss": `
+      authorize = (headers) => {
+        if headers["x-token"] != "ok" {
+          return { ok: false, status: 401, body: { error: "unauthorized" } }
+        }
+        return { ok: true, context: { caller: "admin" } }
+      }
+    `,
+    "/app/handlers.ss": `
+      create = (params, body, caller) => {
+        sec = getSecret("SIGNING_KEY").value
+        sig = hmacSha256({ key: sec, data: params.id }).signature
+        fresh = markReplay({ eventKey: params.id, ttlMs: 60000 }).fresh
+        if !fresh { return { status: 409, body: { error: "replay" } } }
+        saveItem({ id: params.id, value: body?.name ?? "" })
+        httpRequest({ host: "api.example.com", method: "POST", path: "/notify", body: params.id })
+        return { status: 201, body: { id: params.id, caller, sigLen: sig.length } }
+      }
+      read = (params) => ({ status: 200, body: { id: params.id } })
+    `,
+  };
+  const saved: Array<{ id: string; value: string }> = [];
+  const runtime = createRuntime({
+    loadSource: (spec, fromPath) => {
+      const path = fromPath
+        ? new URL(spec, `file://${fromPath}`).pathname
+        : `/app/${spec}`;
+      return Promise.resolve({ path, source: files[path] });
+    },
+    ops: {
+      ...guards.ops,
+      getSecret: secretOp(["SIGNING_KEY"], (k) => k === "SIGNING_KEY" ? "s3cr3t" : undefined),
+      saveItem: hostOp({
+        emits: ["db:write"],
+        run: (row: { id: string; value: string }) => {
+          saved.push(row);
+          return Promise.resolve({ ok: true });
+        },
+      }),
+    },
+    getFetch: () =>
+      (() => Promise.resolve(new Response("ok", { status: 200 }))) as typeof fetch,
+  });
+
+  const { handleRequest, verifyPolicies } = createHttpHandler({
+    runtime,
+    routesModule: { module: "routes.ss" },
+    authModule: { module: "auth.ss" },
+    withLock: guards.withKeyedLock,
+    healthPath: "/health",
+  });
+
+  const checks = await verifyPolicies();
+  assertEquals(checks.map((c) => c.violations), [[], []]);
+
+  const health = await handleRequest(new Request("http://localhost/health"));
+  assertEquals(health.status, 200);
+
+  const unauth = await handleRequest(
+    new Request("http://localhost/items/42", { method: "POST", body: "{}" }),
+  );
+  assertEquals(unauth.status, 401);
+
+  const created = await handleRequest(
+    new Request("http://localhost/items/42", {
+      method: "POST",
+      headers: { "x-token": "ok", "content-type": "application/json" },
+      body: JSON.stringify({ name: "widget" }),
+    }),
+  );
+  assertEquals(created.status, 201);
+  assertEquals(await created.json(), { id: "42", caller: "admin", sigLen: 64 });
+  assertEquals(saved, [{ id: "42", value: "widget" }]);
+
+  const replay = await handleRequest(
+    new Request("http://localhost/items/42", {
+      method: "POST",
+      headers: { "x-token": "ok" },
+      body: "{}",
+    }),
+  );
+  assertEquals(replay.status, 409);
+
+  const got = await handleRequest(new Request("http://localhost/items/42"));
+  assertEquals(got.status, 200);
+  assertEquals(await got.json(), { id: "42" });
+});

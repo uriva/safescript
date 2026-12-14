@@ -104,11 +104,16 @@ A signature captures everything a function does without executing it:
   returnType: { status: "number" },
   hosts: ["agentdocs-api.uriva.deno.net"],             // which hosts are contacted
   envReads: [],                                        // timestamp / randomBytes usage
+  effects: ["db:write"],                               // all emitted op labels (incl. void calls)
   dataFlow: {
-    "host:agentdocs-api...": ["param:userId"],         // userId flows to the API host
+    "host:agentdocs-api...": ["param:userId"],         // full non-interference (incl. branch PC taint)
     "return": ["host:agentdocs-api..."],               // what data reaches the return value
   },
-  sources: ["host:agentdocs-api..."],            // where the return value came from
+  explicitDataFlow: {
+    "host:agentdocs-api...": ["param:userId"],         // direct value flow only (no 1-bit PC taint)
+    "return": ["host:agentdocs-api..."],
+  },
+  sources: ["host:agentdocs-api..."],                  // where the return value came from
   memoryBytes: 1002048,                                // worst-case resource bounds
   runtimeMs: 10020,
   diskBytes: 0,
@@ -120,6 +125,14 @@ The data flow map is the interesting part. Sources are labeled strings:
 `"param:userId"`, `"host:api.com"`, `"env:timestamp"`, `"env:randomBytes"`.
 Sinks are `"host:..."` and `"return"`. If an input value reaches a host, or a
 host's response reaches another host, it shows up explicitly in the map.
+
+`dataFlow` tracks full non-interference (including 1-bit implicit control-flow
+taint from `if` conditions, such as checking a secret before making an HTTP
+call). `explicitDataFlow` tracks direct value flow only, so a host policy can
+verify that a secret used in an HMAC auth check is never serialized into an
+outbound request or return value. `effects` records every label emitted by ops
+called anywhere in the function, including void side-effect calls (such as
+`"db:write"` or `"secret:WEBHOOK_KEY"`).
 
 Host-registered ops can also declare custom provenance labels via `emits` (flat
 labels like `"secret:SLACK_KEY"`) or structured `emitsShape` (`LabelShape`) for
@@ -190,12 +203,12 @@ safescript uses familiar expression syntax while compiling directly to a static
 DAG. There's no runtime object model, no prototype chain, no closures. Just
 operations and data flow.
 
-Top-level constructs — imports, `type` aliases, function definitions, and
-`doc()` annotations — have no evaluation order. A safescript file is a flat
-namespace; functions reference each other by name, not by position. You can
-define helper functions before or after the functions that call them, imports
-can appear anywhere, and the whole file resolves to a single static graph before
-anything runs.
+Top-level constructs — imports, `type` aliases, top-level pure value bindings,
+function definitions, and `doc()` annotations — have no evaluation order. A
+safescript file is a flat namespace; functions reference each other by name, not
+by position. You can define helper functions before or after the functions that
+call them, imports can appear anywhere, and the whole file resolves to a single
+static graph before anything runs.
 
 Within a function body, assignments execute in declaration order, and early
 `return` statements inside `if` / `else if` / `else` blocks are supported.
@@ -217,6 +230,24 @@ greet = (user: User): string => {
 User-defined functions can be called directly with positional arguments
 (`greet(user)`) or named arguments (`greet({ user })`). The return type and
 parameter type annotations are optional (inferred automatically when omitted).
+
+### Top-Level Value Bindings
+
+Top-level pure constant bindings inline at parse time (order-independent, no
+`const` keyword needed), so configuration stays readable without runtime state:
+
+```safescript
+domain = "example.com"
+limits = { sendsPerDay: 20, sendsPerMonth: 100 }
+dayMs = 24 * 60 * 60 * 1000
+monthMs = 30 * dayMs
+
+addressFor = (local: string): string => `${local}@${domain}`
+```
+
+Top-level bindings can reference other top-level bindings (cycles are rejected),
+use literals, arrays, objects, arithmetic, and operators, and can be imported
+across local `.ss` modules via `bundleProgram`.
 
 ### Types
 
@@ -255,12 +286,14 @@ httpRequest({ host: "audit.example.com", method: "POST", path: "/events", body: 
 ### Expressions, Interpolation & Spread
 
 Arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons (`==`, `!=`, `<`, `>`, `<=`,
-`>=`), logical (`&&`, `||`, `!x`), string concatenation (`+` and template
-literals `` `hello ${name}` ``), unary negation (`-x`), ternary
-(`cond ? a : b`), dot/index access (`obj.field`, `arr[i]`), array literals with
-spread (`[a, ...rest, b]`), object literals with shorthand and spread
-(`{ ...state, key: val, shorthand }`), and parenthesized grouping
-(`(a + b) * c`).
+`>=`), logical (`&&`, `||`, `!x`), nullish coalescing (`a ?? b`), string
+concatenation (`+` and template literals `` `hello ${name}` ``), unary negation
+(`-x`), ternary (`cond ? a : b`), dot/index and optional chaining (`obj.field`,
+`obj?.field`, `arr[i]`, `arr?.[i]`), array literals with spread
+(`[a, ...rest, b]`), object literals with shorthand and spread
+(`{ ...state, key: val, shorthand }`), trailing commas, and parenthesized
+grouping (`(a + b) * c`). Import-header words (`from`, `as`, `perms`, `hash`)
+are contextual keywords and can be used freely as regular identifiers.
 
 Ternary is right-associative, so `a ? b : c ? d : e` means
 `a ? b : (c ? d : e)`. Operator precedence follows the standard math/C
@@ -369,6 +402,11 @@ step depends on the previous accumulator.
 These work with both local functions and imported functions. The function name
 must refer to a function defined in the same program or imported from another
 file.
+
+Additional higher-order helpers — `some(fn, arr)`, `every(fn, arr)`,
+`find(fn, arr)`, and `flatMap(fn, arr)` — desugar onto `map`/`filter`/`reduce`
+at parse time. `map(fn, arr)` can also be used as a void statement for
+side-effecting iteration (for example, dispatching per-item host ops).
 
 ### UI Tag Expressions
 
@@ -505,13 +543,19 @@ hash something that references itself.
 **Diamond dependencies.** If two imports share a common transitive dependency
 (same hash), it's resolved once and cached. No duplication.
 
+**Local multi-file bundling (`bundleProgram`).** For local multi-file projects,
+`import { helper, defaultLimit } from "./shared.ss"` imports functions and
+top-level value bindings from relative `.ss` files. `bundleProgram(entry, loadSource)`
+is browser-portable, isolates module-private helpers on name collisions, and
+produces a single merged `Program` ready for `computeSignature` and `interpret`.
+
 ## Built-in operations
 
 ### I/O
 
 | Op                                                             | Static fields  | Description                                                                         |
 | -------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------- |
-| `httpRequest({ host, method?, path?, url?, headers?, body? })` | `host` / `url` | HTTPS request to declared host (or pass `url` / unary `httpRequest("https://...")`) |
+| `httpRequest({ host, method?, path?, url?, headers?, body? })` | `host` / `url` | Non-throwing HTTPS request to declared host → `{ status, body, ok, error }` (supports `ExecutionContext.hostHeaders`) |
 
 ### Pure
 
@@ -519,18 +563,21 @@ hash something that references itself.
 | -------------------------------------------------------- | --------------------------------------------- |
 | `jsonParse({ text })`                                    | Parse JSON string to value                    |
 | `parseJson({ text })`                                    | Alias for `jsonParse`                         |
+| `tryJsonParse({ text })`                                 | Non-throwing JSON parse → `{ ok, value, error }` |
 | `jsonStringify({ value })`                               | Serialize value to JSON string primitive      |
 | `stringStringify({ value })`                             | Serialize value to { text } object            |
 | `len({ value })` / `length({ value })`                   | Get length of string or array                 |
 | `objectKeys({ obj })`                                    | Get array of object's property keys           |
 | `keys({ obj })`                                          | Alias for `objectKeys`                        |
+| `objectEntries({ obj })` / `entries({ obj })`            | Get `[key, value]` pairs (`Object.entries`)   |
 | `typeOf({ value })`                                      | Get runtime type of value                     |
 | `typeof({ value })`                                      | Alias for `typeOf`                            |
 | `buildMultipartBody({ fields?, files? })`                | Build raw multipart/form-data body & boundary |
 | `stringConcat({ parts })`                                | Concatenate an array of strings               |
 | `stringIncludes({ haystack, needle })`                   | Check if string or array includes value       |
 | `stringReplace({ haystack, needle, replacement, all? })` | Replace substring matches                     |
-| `stringRegex({ text, pattern })`                         | Match regex pattern and return groups         |
+| `stringRegex({ text, pattern, flags? })`                 | ReDoS-safe regex match → `{ match, groups }`  |
+| `stringRegexReplace({ text, pattern, replacement, flags? })` | ReDoS-safe regex replace → `{ result }`   |
 | `stringSplit({ text, delimiter })`                       | Split string by delimiter                     |
 | `split({ text, delimiter })`                             | Alias for `stringSplit`                       |
 | `stringSlice({ text, start, end? })`                     | Extract substring from start to end           |
@@ -544,6 +591,9 @@ hash something that references itself.
 | `urlEncode({ text })`                                    | Percent-encode URI component                  |
 | `base64urlEncode({ text })`                              | Base64url encode                              |
 | `base64urlDecode({ encoded })`                           | Base64url decode                              |
+| `base64Encode({ text })`                                 | Standard base64 encode                        |
+| `base64Decode({ encoded })`                              | Non-throwing base64 decode → `{ ok, text, error }` |
+| `base64DecodedSize({ encoded })`                         | Decoded byte length for size checks           |
 | `pick({ obj, keys })`                                    | Pick keys from an object                      |
 | `merge({ a, b })`                                        | Shallow merge objects                         |
 | `arrayAppend({ array, element })`                        | Append element to array                       |
@@ -553,7 +603,12 @@ hash something that references itself.
 | `arrayJoin({ array, delimiter? })` / `join(...)`         | Join array elements into string               |
 | `doc({ target?, text })`                                 | Attach module or function markdown doc        |
 | `assert({ condition, message? })`                        | Assert condition or throw error               |
-| `sha256({ data })`                                       | SHA-256 hash                                  |
+| `sha256({ data, encoding? })`                            | SHA-256 hash (`"base64url"` or `"hex"`)       |
+| `dateIso({ ms })`                                        | Format epoch ms as ISO 8601 (non-throwing)    |
+| `parseUrl({ url })`                                      | Non-throwing URL parser                       |
+| `parseNumber({ text, radix? })`                          | Non-throwing number / radix integer parser    |
+| `mathFloor` / `mathCeil` / `mathRound` / `mathAbs`       | Pure math ops (`Math.floor/ceil/round/abs`)   |
+| `mathMin` / `mathMax`                                    | Pure min/max (`Math.min/max`)                 |
 
 ### Crypto
 
@@ -586,13 +641,15 @@ Browser-portable hybrid post-quantum primitives combining classical elliptic-cur
 | `ed25519PublicFromPrivate({ privateKey })`                        | Get Ed25519 public key from private key (classical)       |
 | `x25519PublicFromPrivate({ privateKey })`                         | Get X25519 public key from private key (classical)        |
 | `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })`   | Derive shared AES-GCM key via X25519 + HKDF (classical)   |
+| `hmacSha256({ key, data, encoding?, keyEncoding? })`              | HMAC-SHA-256 (hex/base64/base64url; UTF-8 or base64 key)  |
+| `timingSafeEqual({ a, b })`                                       | Constant-time string comparison (`{ equal }`)             |
 
 ### Sources
 
 | Op                        | Description                                              |
 | ------------------------- | -------------------------------------------------------- |
 | `timestamp()`             | Current Unix timestamp (tagged as non-deterministic)     |
-| `randomBytes({ length })` | Cryptographic random bytes (tagged as non-deterministic) |
+| `randomBytes({ length, encoding? })` | Cryptographic random bytes (`"base64url"` or `"hex"`) |
 
 ## Architecture
 
@@ -617,8 +674,31 @@ the ops listed above. Custom registries can be passed to both `interpret()` and
 `computeSignature()`.
 
 The **execution context** (`ExecutionContext`) provides the external world:
-`fetch`. Ops access it through `getContext()` rather than taking it as an
-argument.
+`fetch`, and optional `hostHeaders` (a map of exact declared hostnames to
+headers such as `Authorization` injected by the host at request time — never
+applied when `subdomain` is set, and merged after caller headers so scripts
+cannot spoof or leak credentials). Ops access it through `getContext()` rather
+than taking it as an argument.
+
+### Host runtime & HTTP helpers
+
+For applications embedding multiple `.ss` modules with custom host ops,
+`@uri/safescript` exports browser-portable host utilities:
+
+- `hostOp(spec)` — define a custom host `OpEntry` with optional `tags`, `emits`,
+  and `emitsShape` without Zod boilerplate
+- `secretOp(allowlist, readSecret)` — static-name secret reader that emits
+  `secret:<NAME>` into static signatures
+- `createGuardOps()` — in-memory replay protection (`markReplay`), sliding-window
+  rate limiting (`checkRateLimit`), and `withKeyedLock`
+- `createRuntime({ loadSource, ops, getFetch, getHostHeaders })` — caches
+  bundled `.ss` programs, executes handlers, computes signatures, and runs
+  `verifyPolicies()` against allowed hosts, secrets, disallowed effects, and
+  explicit secret-to-host flows
+- `createHttpHandler({ runtime, routes | routesModule, authenticate | authModule, withLock })`
+  — standard Web `Request` → `Response` router with URLPattern matching,
+  declarative `.ss` routes/auth, keyed lock templates (`lock: "account:{accountId}"`),
+  and startup static policy verification
 
 ### Hosting: propagation and concurrency
 

@@ -863,6 +863,8 @@ Deno.test("[HIGH-2] time, random, network, imported ops, and checkSignatureAgain
     returnType: null,
     hosts: new Set(["relay.trusted.com", "evil.com"]),
     envReads: new Set(),
+    effects: new Set(),
+    explicitDataFlow: new Map(),
     dataFlow: new Map([
       ["host:relay.trusted.com", new Set(["owner:alice"])],
       ["host:evil.com", new Set(["host:relay.trusted.com"])],

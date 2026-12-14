@@ -143,7 +143,12 @@ export const httpRequest = (declaredHost: string) => {
       timeout: z.number().optional(),
       subdomain: z.string().optional(),
     }),
-    output: z.object({ status: z.number(), body: z.string() }),
+    output: z.object({
+      status: z.number(),
+      body: z.string(),
+      ok: z.boolean(),
+      error: z.string(),
+    }),
     tags: ["network"],
     resources: { memoryBytes: 1_000_000, runtimeMs: 10_000, diskBytes: 0 },
     hosts: [declaredHost],
@@ -165,22 +170,42 @@ export const httpRequest = (declaredHost: string) => {
           : JSON.stringify(body))
         : undefined;
       try {
-        const response = await getContext().fetch(targetUrl, {
+        const ctx = getContext();
+        const injected = !subdomain
+          ? (ctx.hostHeaders?.[declaredHost.toLowerCase()] ??
+            ctx.hostHeaders?.[declaredHost])
+          : undefined;
+        const mergedHeaders = injected
+          ? { ...withDefaultUserAgent(headers), ...injected }
+          : withDefaultUserAgent(headers);
+        const response = await ctx.fetch(targetUrl, {
           method: method ?? "GET",
-          headers: withDefaultUserAgent(headers),
+          headers: mergedHeaders,
           body: bodyString,
           signal: AbortSignal.timeout(ms),
         });
         const responseBody = await response.text();
-        return { status: response.status, body: responseBody };
+        return {
+          status: response.status,
+          body: responseBody,
+          ok: true,
+          error: "",
+        };
       } catch (e) {
         if (isTimeoutOrAbortError(e)) {
           return {
             status: 0,
             body: `REQUEST_TIMEOUT: The request timed out after ${ms}ms.`,
+            ok: false,
+            error: "REQUEST_TIMEOUT",
           };
         }
-        throw e;
+        return {
+          status: 0,
+          body: "",
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+        };
       }
     },
   });

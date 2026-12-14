@@ -48,6 +48,9 @@ export type DagOp<
 
 export type ExecutionContext = {
   readonly fetch: typeof globalThis.fetch;
+  readonly hostHeaders?: Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >;
 };
 
 export type ResourceBounds = {

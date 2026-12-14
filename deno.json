@@ -16,6 +16,7 @@
   "publish": {
     "exclude": [
       "site/",
+      "video/",
       "tests/",
       "node_modules/",
       "AGENTS.md",

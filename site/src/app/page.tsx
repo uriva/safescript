@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { MarkdownContent } from "@/components/markdown-content";
 import { DocsToc } from "@/components/docs-toc";
+import { ExplainerVideo } from "@/components/explainer-video";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { getVersion } from "@/lib/version";
 
@@ -127,8 +128,14 @@ const HeroSection = ({ version }: { version?: string }) => (
         {/* CTA row */}
         <div className="flex flex-wrap items-center gap-4 pt-2">
           <a
-            href="#docs"
+            href="#explainer"
             className="inline-flex h-11 items-center gap-2 rounded-none border border-primary bg-primary px-6 font-mono text-sm text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Watch explainer (45s)
+          </a>
+          <a
+            href="#docs"
+            className="inline-flex h-11 items-center gap-2 rounded-none border border-border bg-background px-6 font-mono text-sm transition-colors hover:bg-muted"
           >
             Read the docs
           </a>
@@ -157,6 +164,32 @@ const HeroSection = ({ version }: { version?: string }) => (
             GitHub
           </a>
         </div>
+      </div>
+    </div>
+  </section>
+);
+
+const ExplainerSection = () => (
+  <section id="explainer" className="scroll-mt-14 border-b border-border">
+    <div className="mx-auto max-w-5xl px-6 py-16 sm:px-8 sm:py-20 lg:px-12">
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-xs tracking-widest text-emerald-500 uppercase">
+              45-second overview
+            </span>
+            <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
+              What we learned rewriting two real backends
+            </h2>
+          </div>
+          <Link
+            href="/blog/rewriting-two-backends-in-safescript"
+            className="font-mono text-xs text-emerald-500 transition-colors hover:underline"
+          >
+            Read the full write-up &rarr;
+          </Link>
+        </div>
+        <ExplainerVideo />
       </div>
     </div>
   </section>
@@ -1690,6 +1723,7 @@ const Page = () => {
 
       <main className="flex-1">
         <HeroSection version={version} />
+        <ExplainerSection />
         <LanguageShowcase />
         <InstallSection />
         <ProblemSection />

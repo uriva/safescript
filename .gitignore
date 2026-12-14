@@ -1,5 +1,6 @@
 node_modules/
 .safescript/
+video/public/soundtrack.wav
 site/.next/
 site/node_modules/
 site/deno.lock

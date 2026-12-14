@@ -131,7 +131,7 @@ const HeroSection = ({ version }: { version?: string }) => (
             href="#explainer"
             className="inline-flex h-11 items-center gap-2 rounded-none border border-primary bg-primary px-6 font-mono text-sm text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Watch explainer (1:17)
+            Watch explainer (1:28)
           </a>
           <a
             href="#docs"
@@ -176,10 +176,10 @@ const ExplainerSection = () => (
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-2">
             <span className="font-mono text-xs tracking-widest text-emerald-500 uppercase">
-              77-second overview
+              Video explainers
             </span>
             <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
-              What we learned rewriting two real backends
+              See safescript in 90 seconds
             </h2>
           </div>
           <Link

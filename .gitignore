@@ -1,7 +1,9 @@
 node_modules/
 .safescript/
 video/public/soundtrack.wav
+video/public/soundtrack-intro.wav
 video/public/vo/
+video/public/vo-intro/
 video/package-lock.json
 site/.next/
 site/node_modules/

@@ -1,0 +1,220 @@
+{
+  "voice": "en-US-AndrewNeural",
+  "rate": "+12%",
+  "fps": 30,
+  "transitionFrames": 12,
+  "totalFrames": 2652,
+  "totalSec": 88.4,
+  "scenes": {
+    "whatIs": {
+      "file": "vo-intro/01-what-is.mp3",
+      "durationSec": 11.616,
+      "startFrame": 0,
+      "startSec": 0.0,
+      "durationInFrames": 388,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 82,
+          "text": "SafeScript is a programming language for AI"
+        },
+        {
+          "startFrame": 82,
+          "endFrame": 148,
+          "text": "agents that does not require code review."
+        },
+        {
+          "startFrame": 146,
+          "endFrame": 255,
+          "text": "It looks like stripped down TypeScript, runs in process with zero VM"
+        },
+        {
+          "startFrame": 255,
+          "endFrame": 358,
+          "text": "overhead, and proves what code can do before a single line runs."
+        }
+      ]
+    },
+    "problem": {
+      "file": "vo-intro/02-problem.mp3",
+      "durationSec": 11.832,
+      "startFrame": 376,
+      "startSec": 12.53,
+      "durationInFrames": 394,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 105,
+          "text": "When agents run untrusted code, three things go wrong."
+        },
+        {
+          "startFrame": 103,
+          "endFrame": 216,
+          "text": "Poisoned dependencies, prompt injections, and rogue agent skills."
+        },
+        {
+          "startFrame": 215,
+          "endFrame": 296,
+          "text": "Containers and domain allowlists cannot stop a script"
+        },
+        {
+          "startFrame": 296,
+          "endFrame": 364,
+          "text": "from leaking your API key to an allowed host."
+        }
+      ]
+    },
+    "signature": {
+      "file": "vo-intro/03-signature.mp3",
+      "durationSec": 14.88,
+      "startFrame": 758,
+      "startSec": 25.27,
+      "durationInFrames": 486,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 100,
+          "text": "SafeScript solves this by giving up Turing completeness."
+        },
+        {
+          "startFrame": 98,
+          "endFrame": 202,
+          "text": "No unbounded loops, no recursion, no dynamic imports."
+        },
+        {
+          "startFrame": 201,
+          "endFrame": 313,
+          "text": "Because of that, the compiler computes an exact static signature for"
+        },
+        {
+          "startFrame": 313,
+          "endFrame": 455,
+          "text": "every function: every host, every secret, every data flow, and guaranteed termination."
+        }
+      ]
+    },
+    "dataflow": {
+      "file": "vo-intro/04-dataflow.mp3",
+      "durationSec": 14.664,
+      "startFrame": 1232,
+      "startSec": 41.07,
+      "durationInFrames": 479,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 98,
+          "text": "So instead of reviewing code, you review a policy."
+        },
+        {
+          "startFrame": 96,
+          "endFrame": 158,
+          "text": "Both scripts call Resend and Slack."
+        },
+        {
+          "startFrame": 158,
+          "endFrame": 266,
+          "text": "Order ID is allowed to reach Slack, API key is not."
+        },
+        {
+          "startFrame": 265,
+          "endFrame": 344,
+          "text": "Slip the key into one field, even inside a hidden"
+        },
+        {
+          "startFrame": 344,
+          "endFrame": 449,
+          "text": "branch, and SafeScript rejects it before a single request leaves."
+        }
+      ]
+    },
+    "supplyChain": {
+      "file": "vo-intro/05-supply-chain.mp3",
+      "durationSec": 12.312,
+      "startFrame": 1699,
+      "startSec": 56.63,
+      "durationInFrames": 409,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 70,
+          "text": "Imports pin both the normalized"
+        },
+        {
+          "startFrame": 70,
+          "endFrame": 148,
+          "text": "AST hash and exact transitive permissions."
+        },
+        {
+          "startFrame": 146,
+          "endFrame": 219,
+          "text": "If a dependency silently starts calling a new"
+        },
+        {
+          "startFrame": 219,
+          "endFrame": 306,
+          "text": "host or leaking a secret, the build fails immediately."
+        },
+        {
+          "startFrame": 306,
+          "endFrame": 379,
+          "text": "Supply chain attacks simply cannot sneak through."
+        }
+      ]
+    },
+    "awesome": {
+      "file": "vo-intro/06-awesome.mp3",
+      "durationSec": 12.024,
+      "startFrame": 2096,
+      "startSec": 69.87,
+      "durationInFrames": 400,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 69,
+          "text": "And it is not just for toy scripts."
+        },
+        {
+          "startFrame": 67,
+          "endFrame": 222,
+          "text": "It transpiles cleanly to TypeScript and Python, mocks any effect with override, skips unchanged"
+        },
+        {
+          "startFrame": 222,
+          "endFrame": 370,
+          "text": "deterministic tests, and made two real backends twenty five to thirty five percent smaller."
+        }
+      ]
+    },
+    "outro": {
+      "file": "vo-intro/07-outro.mp3",
+      "durationSec": 3.792,
+      "startFrame": 2484,
+      "startSec": 82.8,
+      "durationInFrames": 168,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 45,
+          "text": "SafeScript."
+        },
+        {
+          "startFrame": 43,
+          "endFrame": 86,
+          "text": "Never review the code."
+        },
+        {
+          "startFrame": 85,
+          "endFrame": 123,
+          "text": "Review the policy."
+        }
+      ]
+    }
+  }
+}

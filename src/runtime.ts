@@ -321,6 +321,19 @@ export const createRuntime = (config: {
   };
 };
 
+export type BodyFieldSchema = {
+  readonly type?: "string" | "number" | "boolean" | "array" | "object";
+  readonly required?: boolean;
+  readonly nullable?: boolean;
+  readonly trim?: boolean;
+  readonly min?: number;
+  readonly max?: number;
+  readonly positive?: boolean;
+  readonly nonnegative?: boolean;
+  readonly enum?: readonly (string | number | boolean)[];
+  readonly pattern?: string;
+};
+
 export type HttpRoute<AuthMeta = Record<string, unknown>> = {
   readonly method: string;
   readonly path: string;
@@ -328,6 +341,7 @@ export type HttpRoute<AuthMeta = Record<string, unknown>> = {
   readonly fn: string;
   readonly auth?: string;
   readonly rawBody?: boolean;
+  readonly bodySchema?: Readonly<Record<string, BodyFieldSchema>>;
   readonly lock?: string;
   readonly lockKey?: (
     params: Record<string, string>,
@@ -381,6 +395,151 @@ const resolveLockKey = <AuthMeta extends Record<string, unknown>>(
   return r.lock.replace(/\{(\w+)\}/g, (_, k: string) => String(ctx[k] ?? ""));
 };
 
+const validateRouteBody = (
+  rawBody: unknown,
+  jsonError: boolean,
+  schema: Readonly<Record<string, BodyFieldSchema>>,
+):
+  | { readonly ok: true; readonly body: Record<string, unknown> }
+  | { readonly ok: false; readonly code: string; readonly message: string } => {
+  if (jsonError) {
+    return {
+      ok: false,
+      code: "invalid_json",
+      message: "Request body must be valid JSON",
+    };
+  }
+  if (rawBody === null || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return {
+      ok: false,
+      code: "validation_error",
+      message: "Request body must be a JSON object",
+    };
+  }
+  const cleaned: Record<string, unknown> = {
+    ...(rawBody as Record<string, unknown>),
+  };
+  for (const [field, rule] of Object.entries(schema)) {
+    const raw = Object.hasOwn(cleaned, field) ? cleaned[field] : undefined;
+    if (raw === undefined) {
+      if (rule.required) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: is required`,
+        };
+      }
+      continue;
+    }
+    if (raw === null) {
+      if (rule.nullable) continue;
+      return {
+        ok: false,
+        code: "validation_error",
+        message: `${field}: cannot be null`,
+      };
+    }
+    const val = typeof raw === "string" && rule.trim ? raw.trim() : raw;
+    if (val !== raw) cleaned[field] = val;
+    if (rule.type) {
+      const validType = rule.type === "array"
+        ? Array.isArray(val)
+        : rule.type === "object"
+        ? typeof val === "object" && !Array.isArray(val)
+        : rule.type === "number"
+        ? typeof val === "number" && Number.isFinite(val)
+        : rule.type === "string"
+        ? typeof val === "string"
+        : typeof val === "boolean";
+      if (!validType) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: expected ${rule.type}`,
+        };
+      }
+    }
+    if (
+      rule.enum &&
+      !rule.enum.includes(val as string | number | boolean)
+    ) {
+      return {
+        ok: false,
+        code: "validation_error",
+        message: `${field}: must be one of ${rule.enum.join(", ")}`,
+      };
+    }
+    if (typeof val === "string") {
+      if (rule.min !== undefined && val.length < rule.min) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be at least ${rule.min} characters`,
+        };
+      }
+      if (rule.max !== undefined && val.length > rule.max) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be at most ${rule.max} characters`,
+        };
+      }
+      if (rule.pattern && !new RegExp(rule.pattern).test(val)) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: invalid format`,
+        };
+      }
+    } else if (typeof val === "number") {
+      if (rule.positive && val <= 0) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be positive`,
+        };
+      }
+      if (rule.nonnegative && val < 0) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be non-negative`,
+        };
+      }
+      if (rule.min !== undefined && val < rule.min) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be >= ${rule.min}`,
+        };
+      }
+      if (rule.max !== undefined && val > rule.max) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must be <= ${rule.max}`,
+        };
+      }
+    } else if (Array.isArray(val)) {
+      if (rule.min !== undefined && val.length < rule.min) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must have at least ${rule.min} item(s)`,
+        };
+      }
+      if (rule.max !== undefined && val.length > rule.max) {
+        return {
+          ok: false,
+          code: "validation_error",
+          message: `${field}: must have at most ${rule.max} item(s)`,
+        };
+      }
+    }
+  }
+  return { ok: true, body: cleaned };
+};
+
 export type HttpHandler = {
   readonly handleRequest: (req: Request) => Promise<Response>;
   readonly verifyPolicies: () => Promise<readonly PolicyCheckResult[]>;
@@ -410,6 +569,7 @@ export const createHttpHandler = <
     req: Request,
     url: URL,
   ) => Response | Promise<Response>;
+  readonly formatValidationError?: (code: string, message: string) => unknown;
   readonly extraPolicies?: readonly RuntimePolicy[];
   readonly secretHostAllowlist?: Readonly<Record<string, readonly string[]>>;
 }): HttpHandler => {
@@ -529,6 +689,21 @@ export const createHttpHandler = <
           }
         })();
 
+      const validatedBody = r.bodySchema
+        ? validateRouteBody(parsedBody.body, parsedBody.jsonError, r.bodySchema)
+        : { ok: true as const, body: parsedBody.body };
+      if (!validatedBody.ok) {
+        const errBody = config.formatValidationError
+          ? config.formatValidationError(
+            validatedBody.code,
+            validatedBody.message,
+          )
+          : {
+            error: { code: validatedBody.code, message: validatedBody.message },
+          };
+        return buildResponse({ status: 400, body: errBody }, baseHeaders);
+      }
+
       const invoke = () =>
         config.runtime.run<{
           readonly status: number;
@@ -539,7 +714,7 @@ export const createHttpHandler = <
           params,
           query,
           headers,
-          body: parsedBody.body,
+          body: validatedBody.body,
           jsonError: parsedBody.jsonError,
           origin: url.origin,
           pathname: url.pathname,

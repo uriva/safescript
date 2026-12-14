@@ -19,7 +19,7 @@ required.
 
 **Forbidden constructs:** `const`/`let`/`var`, `async`/`await`/`export`,
 `for`/`while`, recursion (direct or mutual), classes, `new`,
-`try`/`catch`/`throw`, parameter destructuring.
+`try`/`catch`/`throw`.
 
 ## 2. Program Structure, Types & Functions
 
@@ -101,9 +101,11 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
     strings, numbers, booleans, and nullish values (and throw `TypeError` on
     objects/arrays—use `jsonStringify(obj)` for JSON).
   - `+` adds numbers or concatenates strings with primitives (`"Order #" + 42`).
-- **Object & Array spread & computed keys:**
+- **Object & Array spread, computed keys & destructuring:**
   - Object spread & computed keys: `nextState = { ...state, [key]: val, count: state.count + 1 }`
   - Array spread: `nextItems = [...state.items, newItem]`
+  - Destructuring in assignments & params: `[k, v] = pair`, `{ id, name: label } = user`,
+    `map(([k, v]) => [k, v * 2], Object.entries(obj))`, `map(({ id, name }) => ..., users)`
 - **UI tag expressions (desugars statically to `{ tag, attrs, on, children }`):**
   - Supports HTML tags (`<form onSubmit={add}>`, `<input name="company" required />`), built-in UI primitives (`<Card title="CRM">`, `<Table rows={items} />`, `<Stat label="MRR" value="$12k" />`, `<Badge variant="success">Won</Badge>`), fragments (`<>...</>`), `{/* comments */}`, `{...spread}`, and non-recursive user-defined Capitalized components.
   - Functions support both block bodies (`f = (x) => { return x }`) and expression bodies (`f = (x) => (<Card>{x}</Card>)`).
@@ -326,7 +328,10 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   including void calls like `db:write` or `secret:KEY`), `dataFlow` (full
   non-interference including 1-bit `if`-branch control-flow taint), and
   `explicitDataFlow` (direct value flow only).
-- **Host runtime helpers:**
+- **Host runtime helpers & CLI check:**
   `hostOp`, `secretOp`, `createGuardOps`, `createRuntime`, and
-  `createHttpHandler` let TypeScript/Deno/browser hosts embed `.ss` modules with
-  declarative routes, auth, keyed locks, and startup static policy checks.
+  `createHttpHandler` (with declarative `bodySchema` validation, `text`
+  responses, `cors`, `defaultHeaders`, and startup static policy checks) let
+  TypeScript/Deno/browser hosts embed `.ss` modules cleanly. Use
+  `safescript check [--syntax-only] <file.ss>...` to type-check and verify
+  modules from the CLI (with file-attributed errors across bundled imports).

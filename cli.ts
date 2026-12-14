@@ -25,6 +25,7 @@ Usage:
 
 Commands:
   run <file.ss> [function] [--args '{"key":"value"}']   Execute a .ss program
+  check [--syntax-only] <file.ss> [more.ss...]           Type-check and verify .ss files
   signature <file.ss> [function]                         Print the program signature
   transpile-ts <file.ss> [function]                      Transpile to TypeScript
   transpile-py <file.ss> [function]                      Transpile to Python
@@ -43,6 +44,7 @@ Examples:
 
 const COMMANDS = new Set([
   "run",
+  "check",
   "signature",
   "transpile-ts",
   "transpile-py",
@@ -364,6 +366,42 @@ const collectDocs = (
   return [...program.docs, ...inlineDocs];
 };
 
+const handleCheck = async (args: string[]) => {
+  const syntaxOnly = args.includes("--syntax-only");
+  const files = args.filter((a) => !a.startsWith("-"));
+  if (files.length === 0) {
+    console.error("Error: No .ss file specified");
+    process.exit(1);
+  }
+  const failures: Array<{ file: string; message: string }> = [];
+  for (const filePath of files) {
+    const sourcePath = absolutizePath(filePath);
+    try {
+      const { ownFunctions, program, registry } = await loadCliProgram(
+        sourcePath,
+      );
+      const userFns = ownFunctions.filter(isUserNamedFn);
+      if (!syntaxOnly) {
+        for (const fn of userFns) {
+          computeSignature(program, fn.name, registry);
+        }
+      }
+      console.log(
+        `ok  ${relativePath(sourcePath)} (${userFns.length} function${
+          userFns.length === 1 ? "" : "s"
+        })`,
+      );
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      console.error(`FAIL  ${relativePath(sourcePath)}: ${message}`);
+      failures.push({ file: filePath, message });
+    }
+  }
+  if (failures.length > 0) {
+    process.exit(1);
+  }
+};
+
 const handleSkill = async (args: string[]) => {
   const filePath = args[0];
   if (!filePath) {
@@ -413,6 +451,9 @@ const main = async () => {
     switch (cmd) {
       case "run":
         await handleRun(rest);
+        break;
+      case "check":
+        await handleCheck(rest);
         break;
       case "signature":
         await handleSignature(rest);

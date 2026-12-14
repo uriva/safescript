@@ -718,3 +718,128 @@ Deno.test("createHttpHandler supports text responses, cors, defaultHeaders, orig
   assertEquals(nf.headers.get("X-Origin"), "https://demo.test");
   assertEquals(await nf.text(), "custom 404");
 });
+
+Deno.test("array & object destructuring in assignments and parameters (interpret + transpilers)", async () => {
+  const prog = parseSource(`
+    formatUser = ({ id, name: displayName }, [tag, weight]) => \`\${id}:\${displayName}:\${tag}=\${weight}\`
+
+    main = (users, rates) => {
+      [first, second] = users
+      { name } = first
+      { id: secondId } = second
+      scaled = Object.fromEntries(map(([k, v]) => [k, v * 2], Object.entries(rates)))
+      total = reduce((acc, [_, v]) => acc + v, 0, Object.entries(rates))
+      labels = map(({ id, name: n }, i) => \`\${i}-\${id}-\${n}\`, users)
+      return {
+        name,
+        secondId,
+        scaled,
+        total,
+        labels,
+        formatted: formatUser(first, ["vip", 3]),
+      }
+    }
+  `);
+  const users = [
+    { id: "u1", name: "Alice" },
+    { id: "u2", name: "Bob" },
+  ];
+  const rates = { USD: 1, EUR: 2 };
+  const res = await interpret(prog, "main", { users, rates }, dummyCtx);
+  assertEquals(res, {
+    name: "Alice",
+    secondId: "u2",
+    scaled: { USD: 2, EUR: 4 },
+    total: 3,
+    labels: ["0-u1-Alice", "1-u2-Bob"],
+    formatted: "u1:Alice:vip=3",
+  });
+  const ts = toTypescript(prog, "main");
+  assertEquals(ts.includes("dparam0"), true);
+  const py = toPython(prog, "main");
+  assertEquals(py.includes("dparam0"), true);
+});
+
+Deno.test("bundleProgram attributes syntax errors with module file path", async () => {
+  const files: Record<string, string> = {
+    "/app/bad.ss": `broken = (x) => x +`,
+    "/app/main.ss": `import { broken } from "./bad.ss"\nrun = () => broken(1)`,
+  };
+  let errMsg = "";
+  try {
+    await bundleProgram("/app/main.ss", (spec, fromPath) => {
+      const path = fromPath
+        ? new URL(spec, `file://${fromPath}`).pathname
+        : spec;
+      return Promise.resolve({ path, source: files[path] });
+    });
+  } catch (e) {
+    errMsg = (e as Error).message;
+  }
+  assertEquals(errMsg.startsWith("/app/bad.ss:"), true);
+});
+
+Deno.test("createHttpHandler declarative bodySchema validates and trims request bodies", async () => {
+  const files: Record<string, string> = {
+    "/app/routes.ss": `
+      routes = () => [
+        {
+          method: "POST",
+          path: "/groups",
+          module: "h.ss",
+          fn: "create",
+          bodySchema: {
+            name: { type: "string", trim: true, min: 1, max: 50, required: true },
+            currency: { type: "string", trim: true, pattern: "^[A-Z]{3}$" },
+            amount: { type: "number", positive: true },
+            mode: { enum: ["a", "b"] },
+          },
+        },
+      ]
+    `,
+    "/app/h.ss": `
+      create = (body) => ({ status: 201, body })
+    `,
+  };
+  const runtime = createRuntime({
+    loadSource: (spec) =>
+      Promise.resolve({ path: `/app/${spec}`, source: files[`/app/${spec}`] }),
+  });
+  const { handleRequest } = createHttpHandler({
+    runtime,
+    routesModule: { module: "routes.ss" },
+  });
+
+  const missing = await handleRequest(
+    new Request("http://localhost/groups", { method: "POST", body: "{}" }),
+  );
+  assertEquals(missing.status, 400);
+  assertEquals((await missing.json()).error.code, "validation_error");
+
+  const badEnum = await handleRequest(
+    new Request("http://localhost/groups", {
+      method: "POST",
+      body: JSON.stringify({ name: "Trip", mode: "c" }),
+    }),
+  );
+  assertEquals(badEnum.status, 400);
+
+  const ok = await handleRequest(
+    new Request("http://localhost/groups", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "  Tokyo  ",
+        currency: "JPY",
+        amount: 100,
+        mode: "a",
+      }),
+    }),
+  );
+  assertEquals(ok.status, 201);
+  assertEquals(await ok.json(), {
+    name: "Tokyo",
+    currency: "JPY",
+    amount: 100,
+    mode: "a",
+  });
+});

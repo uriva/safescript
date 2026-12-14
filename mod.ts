@@ -9,6 +9,7 @@ export {
   secretOp,
 } from "./src/runtime.ts";
 export type {
+  BodyFieldSchema,
   GuardOps,
   HttpAuthOutcome,
   HttpHandler,

@@ -406,7 +406,17 @@ export const bundleProgram = async (
       if (cached) return cached;
     }
 
-    const tokens = tokenize(source);
+    const withModulePath = <T>(fn: () => T): T => {
+      try {
+        return fn();
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg.startsWith(`${path}:`)) throw e;
+        throw new Error(`${path}: ${msg}`);
+      }
+    };
+
+    const tokens = withModulePath(() => tokenize(source));
     const scannedLocals = scanLocalImports(tokens);
     const nextVisiting = new Set([...visiting, path]);
 
@@ -427,7 +437,9 @@ export const bundleProgram = async (
       });
     }
 
-    const rawProgram = parse(tokens, unaryFields, externalFns, externalConsts);
+    const rawProgram = withModulePath(() =>
+      parse(tokens, unaryFields, externalFns, externalConsts)
+    );
     const localImports = rawProgram.imports.filter(isLocalUnpinnedImport);
     const pinnedImports = rawProgram.imports.filter(
       (imp) => !isLocalUnpinnedImport(imp),

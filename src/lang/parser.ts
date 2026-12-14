@@ -362,13 +362,119 @@ const resolveConstExpr = (
   return result;
 };
 
-const parseParams = (s: ParserState): readonly Param[] => {
+type ParsedParams = {
+  readonly params: readonly Param[];
+  readonly prologue: readonly Statement[];
+  readonly boundNames: readonly string[];
+};
+
+const parseDestructureBindings = (
+  s: ParserState,
+  base: Value,
+  checkAssignGuards: boolean,
+): { readonly stmts: readonly Statement[]; readonly names: readonly string[] } => {
+  const stmts: Statement[] = [];
+  const names: string[] = [];
+  const bind = (tok: Token, value: Value) => {
+    validateUserIdentifier(tok.value, "variable", tok);
+    if (checkAssignGuards) {
+      if (s.params.has(tok.value)) {
+        throw new Error(
+          `Cannot reassign parameter '${tok.value}' at ${tok.line}:${tok.col}`,
+        );
+      }
+      if (s.capturedOuterLocals.has(tok.value)) {
+        throw new Error(
+          `Cannot reassign outer variable '${tok.value}' inside lambda at ${tok.line}:${tok.col}`,
+        );
+      }
+    }
+    stmts.push({ kind: "assignment", name: tok.value, value });
+    names.push(tok.value);
+  };
+
+  if (peek(s).kind === "[") {
+    advance(s);
+    let idx = 0;
+    while (peek(s).kind !== "]") {
+      if (peek(s).kind === ",") {
+        advance(s);
+        idx++;
+        continue;
+      }
+      const elemTok = expectIdent(s);
+      if (elemTok.value !== "_") {
+        bind(elemTok, {
+          kind: "index_access",
+          base,
+          index: { kind: "number", value: idx },
+        });
+      }
+      idx++;
+      if (peek(s).kind === ",") {
+        advance(s);
+      } else {
+        break;
+      }
+    }
+    expect(s, "]");
+    return { stmts, names };
+  }
+
+  expect(s, "{");
+  while (peek(s).kind !== "}") {
+    const keyTok = peek(s);
+    const field = keyTok.kind === "string"
+      ? advance(s).value
+      : expectFieldName(s);
+    let bindTok = keyTok;
+    if (peek(s).kind === ":") {
+      advance(s);
+      bindTok = expectIdent(s);
+    }
+    if (bindTok.value !== "_") {
+      bind(bindTok, { kind: "dot_access", base, field });
+    }
+    if (peek(s).kind === ",") {
+      advance(s);
+    } else {
+      break;
+    }
+  }
+  expect(s, "}");
+  return { stmts, names };
+};
+
+const parseParams = (s: ParserState): ParsedParams => {
   expect(s, "(");
   const params: Param[] = [];
+  const prologue: Statement[] = [];
+  const boundNames: string[] = [];
   const seen = new Set<string>();
   while (peek(s).kind !== ")") {
     if (params.length > 0) expect(s, ",");
     if (peek(s).kind === ")") break;
+    if (peek(s).kind === "[" || peek(s).kind === "{") {
+      const synthName = `dparam${params.length}`;
+      const { stmts, names } = parseDestructureBindings(
+        s,
+        { kind: "reference", name: synthName },
+        false,
+      );
+      for (const n of names) {
+        if (seen.has(n)) {
+          throw new Error(`Duplicate destructured parameter '${n}'`);
+        }
+        seen.add(n);
+        boundNames.push(n);
+      }
+      prologue.push(...stmts);
+      const type = peek(s).kind === ":"
+        ? (advance(s), parseType(s))
+        : { kind: "primitive" as const, name: "inferred" as const };
+      params.push({ name: synthName, type });
+      continue;
+    }
     const nameTok = expectIdent(s);
     const name = nameTok.value;
     validateUserIdentifier(name, "parameter", nameTok);
@@ -387,7 +493,7 @@ const parseParams = (s: ParserState): readonly Param[] => {
     params.push({ name, type, defaultValue });
   }
   expect(s, ")");
-  return params;
+  return { params, prologue, boundNames };
 };
 
 // --- Expressions (precedence climbing) ---
@@ -1268,6 +1374,8 @@ const parseLambda = (s: ParserState): Value => {
   s.currentCaptures = canCapture ? myCaptures : null;
 
   let params: readonly Param[];
+  let prologue: readonly Statement[] = [];
+  let boundNames: readonly string[] = [];
   if (isIdentLike(peek(s).kind) && s.tokens[s.pos + 1]?.kind === "=>") {
     const paramTok = advance(s);
     const paramName = paramTok.value;
@@ -1277,20 +1385,26 @@ const parseLambda = (s: ParserState): Value => {
       type: { kind: "primitive" as const, name: "inferred" as const },
     }];
   } else {
-    params = parseParams(s);
+    const parsed = parseParams(s);
+    params = parsed.params;
+    prologue = parsed.prologue;
+    boundNames = parsed.boundNames;
   }
   const returnType = peek(s).kind === ":" ? (advance(s), parseType(s)) : null;
   expect(s, "=>");
 
   s.params = new Set(params.map((p) => p.name));
-  s.locals = new Set(params.map((p) => p.name));
+  s.locals = new Set([...params.map((p) => p.name), ...boundNames]);
   s.localLambdaFns = new Map();
   // Reset allowLambdaCapture inside body so standalone lambdas inside the body
   // do not capture unless they are themselves the fn arg of map/filter/reduce.
   s.allowLambdaCapture = false;
-  const { body, returnValue } = peek(s).kind === "{"
+  const { body: parsedBody, returnValue } = peek(s).kind === "{"
     ? parseFnBody(s)
     : { body: [] as Statement[], returnValue: parseExpr(s) };
+  const body: readonly Statement[] = prologue.length > 0
+    ? [...prologue, ...parsedBody]
+    : parsedBody;
   s.params = outerParams;
   s.locals = outerLocals;
   s.localLambdaFns = outerLocalLambdaFns;
@@ -2145,6 +2259,33 @@ const parsePrimary = (s: ParserState): Value => {
 
 // --- Statements ---
 
+const parseDestructureStatement = (s: ParserState): readonly Statement[] => {
+  const tmpName = `__void_${s.lambdaCounter++}`;
+  const { stmts, names } = parseDestructureBindings(
+    s,
+    { kind: "reference", name: tmpName },
+    true,
+  );
+  expect(s, "=");
+  const value = parseExpr(s);
+  for (const n of names) s.locals.add(n);
+  if (value.kind === "reference") {
+    return stmts.map((st) =>
+      st.kind === "assignment"
+        ? {
+          ...st,
+          value: st.value.kind === "dot_access"
+            ? { ...st.value, base: value }
+            : st.value.kind === "index_access"
+            ? { ...st.value, base: value }
+            : st.value,
+        }
+        : st
+    );
+  }
+  return [{ kind: "assignment", name: tmpName, value }, ...stmts];
+};
+
 const parseBlock = (s: ParserState): readonly Statement[] =>
   withDepth(s, () => {
     expect(s, "{");
@@ -2152,6 +2293,11 @@ const parseBlock = (s: ParserState): readonly Statement[] =>
     while (peek(s).kind !== "}") {
       while (peek(s).kind === ";") advance(s);
       if (peek(s).kind === "}") break;
+      if (peek(s).kind === "[" || peek(s).kind === "{") {
+        stmts.push(...parseDestructureStatement(s));
+        while (peek(s).kind === ";") advance(s);
+        continue;
+      }
       const stmt = parseStatement(s);
       if (stmt === null) break;
       stmts.push(stmt);
@@ -2496,6 +2642,11 @@ const parseFnBody = (
   while (peek(s).kind !== "}" && peek(s).kind !== "eof") {
     while (peek(s).kind === ";") advance(s);
     if (peek(s).kind === "}") break;
+    if (peek(s).kind === "[" || peek(s).kind === "{") {
+      stmts.push(...parseDestructureStatement(s));
+      while (peek(s).kind === ";") advance(s);
+      continue;
+    }
     const stmt = parseStatement(s);
     if (stmt === null) break;
     stmts.push(stmt);
@@ -2540,7 +2691,7 @@ const parseFnDef = (s: ParserState): FnDef => {
       `Function '${name}' collides with a module constant at ${nameTok.line}:${nameTok.col}`,
     );
   }
-  const params = parseParams(s);
+  const { params, prologue, boundNames } = parseParams(s);
   const returnType = peek(s).kind === ":" ? (advance(s), parseType(s)) : null;
   if (peek(s).kind === "=>") {
     advance(s);
@@ -2550,11 +2701,14 @@ const parseFnDef = (s: ParserState): FnDef => {
   // Reset locals for this fn; seed with params so they're not mistaken for
   // builtin ops on `paramName(args)` invocation.
   s.params = new Set(params.map((p) => p.name));
-  s.locals = new Set(params.map((p) => p.name));
+  s.locals = new Set([...params.map((p) => p.name), ...boundNames]);
   s.localLambdaFns = new Map();
-  const { body, returnValue } = peek(s).kind === "{"
+  const { body: parsedBody, returnValue } = peek(s).kind === "{"
     ? parseFnBody(s)
     : { body: [] as Statement[], returnValue: parseExpr(s) };
+  const body: readonly Statement[] = prologue.length > 0
+    ? [...prologue, ...parsedBody]
+    : parsedBody;
   return { name, params, body, returnValue, returnType };
 };
 
@@ -2809,8 +2963,13 @@ const collectUserFunctions = (
     let hasDefaults = false;
     while (j < tokens.length && depth > 0) {
       const tok = tokens[j];
-      if (tok.kind === "(" || tok.kind === "{" || tok.kind === "[") depth++;
-      else if (tok.kind === ")" || tok.kind === "}" || tok.kind === "]") {
+      if (depth === 1 && expectName && (tok.kind === "[" || tok.kind === "{")) {
+        params.push(`dparam${params.length}`);
+        expectName = false;
+        depth++;
+      } else if (tok.kind === "(" || tok.kind === "{" || tok.kind === "[") {
+        depth++;
+      } else if (tok.kind === ")" || tok.kind === "}" || tok.kind === "]") {
         depth--;
       } else if (depth === 1 && tok.kind === "," && !expectName) {
         expectName = true;

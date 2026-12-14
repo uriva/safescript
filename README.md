@@ -305,7 +305,9 @@ convention.
 
 Object fields support JS-style shorthand. `{ body }` is sugar for
 `{ body: body }`. String keys are supported for non-identifier names:
-`{ "x-signature": sig }`.
+`{ "x-signature": sig }`. Array and object destructuring are supported in
+assignments and parameter lists (`[k, v] = pair`, `{ id, name: label } = user`,
+`map(([k, v]) => ..., Object.entries(obj))`).
 
 ### Comments
 
@@ -708,7 +710,8 @@ For applications embedding multiple `.ss` modules with custom host ops,
 - `createHttpHandler({ runtime, routes | routesModule, authenticate | authModule, withLock, cors, defaultHeaders, notFound })`
   — standard Web `Request` → `Response` router with URLPattern matching,
   declarative `.ss` routes/auth, JSON and `text` responses (CSV/markdown/plain),
-  `origin`/`pathname`/`jsonError` handler args, keyed lock templates
+  `origin`/`pathname`/`jsonError` handler args, declarative `bodySchema`
+  validation right in `routes.ss`, keyed lock templates
   (`lock: "account:{accountId}"`), CORS preflight, and startup static policy
   verification
 
@@ -872,6 +875,7 @@ If omitted, all functions in the program are emitted.
 
 ```
 safescript run <file.ss> [fn] [--args '{"key":"val"}']
+safescript check [--syntax-only] <file.ss> [more.ss...]
 safescript signature <file.ss> [fn]
 safescript transpile-ts <file.ss> [fn]
 safescript transpile-py <file.ss> [fn]

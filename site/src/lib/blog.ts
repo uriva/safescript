@@ -39,7 +39,7 @@ Both rewrites ended up with zero \`try/catch\`, zero \`async/await\`, zero \`for
 
 ## Where the complexity actually disappeared
 
-Four patterns accounted for almost all the reduction.
+Five patterns accounted for almost all the reduction.
 
 ### 1. Non-throwing ops kill \`try/catch\` scaffolding
 
@@ -113,7 +113,13 @@ Same story in \`greedySettle\`: matching largest debtor to largest creditor take
 
 In TypeScript, making one helper async cascades \`async\`/\`await\` and \`Promise.all\` through every caller. In safescript, everything reads synchronously and \`map\` / \`filter\` execute in parallel automatically.
 
-### 4. Declarative routes shrink the host to ~150 lines
+### 4. Dependency injection without threading \`ctx\` everywhere
+
+In TypeScript you usually pick between two annoying options. Split used explicit DI, threading a \`ServiceContext\` (\`{ db, fetcher, now }\`) and \`db\` handles down through dozens of service and helper functions just so tests could swap in SQLite, a mock \`fetch\`, and a frozen clock. AgentMail went the other way and reached into module singletons (\`process.env\`, \`globalThis.fetch\`, shared \`Map\` caches), keeping function signatures clean at the cost of global state in tests.
+
+In safescript, external effects only exist as host-provided ops and execution context. \`fetchLiveUsdRates()\` takes zero arguments, \`listMemberRows(groupId)\` takes just \`groupId\`, and yet every test spins up an isolated runtime with its own in-memory DB, mock \`fetch\`, and frozen clock without touching globals. For pure unit tests inside \`.ss\`, \`override(fn, { httpRequest: mockHttp })\` swaps any op or helper transitively down the call graph with zero signature changes. It behaves like algebraic effects by default.
+
+### 5. Declarative routes shrink the host to ~150 lines
 
 In both rewrites, the route table itself lives in \`routes.ss\`. Each route declares its HTTP method, path, auth mode, optional \`bodySchema\`, allowed external \`hosts\`, allowed \`secrets\`, and whether it's \`readOnly\`:
 

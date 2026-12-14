@@ -9,6 +9,7 @@ import {
 } from "remotion";
 import { linearTiming, TransitionSeries } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
+import { SubtitleCue, SubtitleOverlay } from "./chrome";
 import { Scene1Question } from "./scenes/Scene1Question";
 import { Scene2Results } from "./scenes/Scene2Results";
 import { Scene3FlatterCode } from "./scenes/Scene3FlatterCode";
@@ -31,14 +32,21 @@ const fadeTransition = () => (
   />
 );
 
-const SceneVoiceover: React.FC<{
+const SceneAudioAndSubs: React.FC<{
   readonly file: string;
   readonly leadInFrames: number;
-}> = ({ file, leadInFrames }) => (
-  <Sequence from={leadInFrames} layout="none">
-    <Audio src={staticFile(file)} volume={1} />
-  </Sequence>
-);
+  readonly cues: readonly SubtitleCue[];
+}> = ({ file, leadInFrames, cues }) => {
+  const localFrame = useCurrentFrame();
+  return (
+    <>
+      <Sequence from={leadInFrames} layout="none">
+        <Audio src={staticFile(file)} volume={1} />
+      </Sequence>
+      <SubtitleOverlay frame={localFrame} cues={cues} />
+    </>
+  );
+};
 
 export const SafeScriptExplainer: React.FC = () => {
   const frame = useCurrentFrame();
@@ -49,7 +57,6 @@ export const SafeScriptExplainer: React.FC = () => {
     Math.ceil(VO_TIMINGS.scenes.endCard.durationSec * VO_TIMINGS.fps);
 
   const bgMusicVolume = (f: number): number => {
-    // Soft under voiceover, gentle swell on closing hold, smooth fade-out
     if (f >= TOTAL_DURATION - 36) {
       return interpolate(f, [TOTAL_DURATION - 36, TOTAL_DURATION], [0.42, 0], {
         extrapolateLeft: "clamp",
@@ -57,10 +64,15 @@ export const SafeScriptExplainer: React.FC = () => {
       });
     }
     if (f >= endCardSpeechEnd) {
-      return interpolate(f, [endCardSpeechEnd, endCardSpeechEnd + 18], [0.24, 0.42], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-      });
+      return interpolate(
+        f,
+        [endCardSpeechEnd, endCardSpeechEnd + 18],
+        [0.24, 0.42],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        },
+      );
     }
     return 0.24;
   };
@@ -71,63 +83,70 @@ export const SafeScriptExplainer: React.FC = () => {
       <TransitionSeries>
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.question}>
           <Scene1Question />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.question.file}
             leadInFrames={VO_TIMINGS.scenes.question.leadInFrames}
+            cues={VO_TIMINGS.scenes.question.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.results}>
           <Scene2Results />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.results.file}
             leadInFrames={VO_TIMINGS.scenes.results.leadInFrames}
+            cues={VO_TIMINGS.scenes.results.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.flatterCode}>
           <Scene3FlatterCode />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.flatterCode.file}
             leadInFrames={VO_TIMINGS.scenes.flatterCode.leadInFrames}
+            cues={VO_TIMINGS.scenes.flatterCode.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.effectsDi}>
           <Scene4EffectsDI />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.effectsDi.file}
             leadInFrames={VO_TIMINGS.scenes.effectsDi.leadInFrames}
+            cues={VO_TIMINGS.scenes.effectsDi.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.staticProofs}>
           <Scene5StaticProofs />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.staticProofs.file}
             leadInFrames={VO_TIMINGS.scenes.staticProofs.leadInFrames}
+            cues={VO_TIMINGS.scenes.staticProofs.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.cachedTests}>
           <Scene6CachedTests />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.cachedTests.file}
             leadInFrames={VO_TIMINGS.scenes.cachedTests.leadInFrames}
+            cues={VO_TIMINGS.scenes.cachedTests.cues}
           />
         </TransitionSeries.Sequence>
         {fadeTransition()}
 
         <TransitionSeries.Sequence durationInFrames={SCENE_DURATIONS.endCard}>
           <Scene7EndCard />
-          <SceneVoiceover
+          <SceneAudioAndSubs
             file={VO_TIMINGS.scenes.endCard.file}
             leadInFrames={VO_TIMINGS.scenes.endCard.leadInFrames}
+            cues={VO_TIMINGS.scenes.endCard.cues}
           />
         </TransitionSeries.Sequence>
       </TransitionSeries>

@@ -94,7 +94,7 @@ export const SceneShell: React.FC<{
     {/* Main stage */}
     <AbsoluteFill
       style={{
-        padding: index ? "128px 88px 72px 88px" : "80px 88px",
+        padding: index ? "104px 88px 132px 88px" : "80px 88px 132px 88px",
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
@@ -104,6 +104,55 @@ export const SceneShell: React.FC<{
     </AbsoluteFill>
   </AbsoluteFill>
 );
+
+export type SubtitleCue = {
+  readonly startFrame: number;
+  readonly endFrame: number;
+  readonly text: string;
+};
+
+export const SubtitleOverlay: React.FC<{
+  readonly frame: number;
+  readonly cues: readonly SubtitleCue[];
+}> = ({ frame, cues }) => {
+  const active = cues.find(
+    (c) => frame >= c.startFrame && frame <= c.endFrame + 4,
+  );
+  if (!active) return null;
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 88,
+        right: 88,
+        bottom: 28,
+        display: "flex",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 40,
+      }}
+    >
+      <div
+        style={{
+          backgroundColor: "rgba(15, 17, 22, 0.90)",
+          border: `1px solid ${COLORS.borderStrong}`,
+          padding: "12px 26px",
+          maxWidth: 1380,
+          textAlign: "center",
+          fontFamily: FONTS.sans,
+          fontSize: 27,
+          fontWeight: 500,
+          lineHeight: 1.35,
+          color: COLORS.fg,
+          letterSpacing: "-0.005em",
+        }}
+      >
+        {active.text}
+      </div>
+    </div>
+  );
+};
 
 export const WindowCard: React.FC<{
   readonly title: string;

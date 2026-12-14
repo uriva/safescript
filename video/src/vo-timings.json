@@ -1,66 +1,200 @@
 {
-  "voice": "en-US-AndrewMultilingualNeural",
+  "voice": "en-US-AndrewNeural",
   "rate": "+12%",
   "fps": 30,
   "transitionFrames": 12,
-  "totalFrames": 2624,
-  "totalSec": 87.47,
+  "totalFrames": 2320,
+  "totalSec": 77.33,
   "scenes": {
     "question": {
       "file": "vo/01-question.mp3",
-      "durationSec": 12.408,
+      "durationSec": 10.224,
       "startFrame": 0,
       "startSec": 0.0,
-      "durationInFrames": 412,
-      "leadInFrames": 9
+      "durationInFrames": 346,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 95,
+          "text": "Does removing half the language make real backends simpler?"
+        },
+        {
+          "startFrame": 93,
+          "endFrame": 203,
+          "text": "No loops, no recursion, no try catch, no async await."
+        },
+        {
+          "startFrame": 202,
+          "endFrame": 258,
+          "text": "We rewrote two production TypeScript"
+        },
+        {
+          "startFrame": 258,
+          "endFrame": 316,
+          "text": "backends into SafeScript to find out."
+        }
+      ]
     },
     "results": {
       "file": "vo/02-results.mp3",
-      "durationSec": 11.712,
-      "startFrame": 400,
-      "startSec": 13.33,
-      "durationInFrames": 391,
-      "leadInFrames": 9
+      "durationSec": 10.872,
+      "startFrame": 334,
+      "startSec": 11.13,
+      "durationInFrames": 366,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 66,
+          "text": "Both got twenty five to thirty five"
+        },
+        {
+          "startFrame": 66,
+          "endFrame": 152,
+          "text": "percent smaller, including the TypeScript host wrapper."
+        },
+        {
+          "startFrame": 150,
+          "endFrame": 238,
+          "text": "Fifty four HTTP handlers, zero try catch"
+        },
+        {
+          "startFrame": 238,
+          "endFrame": 335,
+          "text": "blocks, zero async keywords, and zero loops."
+        }
+      ]
     },
     "flatterCode": {
       "file": "vo/03-flatter.mp3",
-      "durationSec": 12.624,
-      "startFrame": 779,
-      "startSec": 25.97,
-      "durationInFrames": 418,
-      "leadInFrames": 9
+      "durationSec": 11.04,
+      "startFrame": 688,
+      "startSec": 22.93,
+      "durationInFrames": 371,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 103,
+          "text": "The noise disappears because ops like HTTP request"
+        },
+        {
+          "startFrame": 103,
+          "endFrame": 197,
+          "text": "and JSON parse return ok values instead of throwing."
+        },
+        {
+          "startFrame": 195,
+          "endFrame": 260,
+          "text": "Bounded reduce replaces mutable loops, and"
+        },
+        {
+          "startFrame": 260,
+          "endFrame": 340,
+          "text": "code reads synchronously while running in parallel."
+        }
+      ]
     },
     "effectsDi": {
       "file": "vo/04-effects.mp3",
-      "durationSec": 14.304,
-      "startFrame": 1185,
-      "startSec": 39.5,
-      "durationInFrames": 469,
-      "leadInFrames": 9
+      "durationSec": 12.096,
+      "startFrame": 1047,
+      "startSec": 34.9,
+      "durationInFrames": 402,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 85,
+          "text": "Dependency injection also gets way cleaner."
+        },
+        {
+          "startFrame": 83,
+          "endFrame": 161,
+          "text": "No threading a context object down every helper."
+        },
+        {
+          "startFrame": 160,
+          "endFrame": 261,
+          "text": "In tests, every run gets an isolated database, mock fetch,"
+        },
+        {
+          "startFrame": 261,
+          "endFrame": 372,
+          "text": "and frozen clock, or you swap any op transitively with override."
+        }
+      ]
     },
     "staticProofs": {
       "file": "vo/05-proofs.mp3",
-      "durationSec": 12.96,
-      "startFrame": 1642,
-      "startSec": 54.73,
-      "durationInFrames": 428,
-      "leadInFrames": 9
+      "durationSec": 11.448,
+      "startFrame": 1437,
+      "startSec": 47.9,
+      "durationInFrames": 383,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 103,
+          "text": "And least privilege moves from code review to a startup check."
+        },
+        {
+          "startFrame": 101,
+          "endFrame": 242,
+          "text": "Across all fifty four handlers, SafeScript statically proves read only routes never"
+        },
+        {
+          "startFrame": 242,
+          "endFrame": 353,
+          "text": "write, API keys stay in the host, and webhook secrets never leak."
+        }
+      ]
     },
     "cachedTests": {
       "file": "vo/06-cache.mp3",
-      "durationSec": 10.824,
-      "startFrame": 2058,
-      "startSec": 68.6,
-      "durationInFrames": 364,
-      "leadInFrames": 9
+      "durationSec": 9.792,
+      "startFrame": 1808,
+      "startSec": 60.27,
+      "durationInFrames": 333,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 108,
+          "text": "Finally, because there are no hidden globals, deterministic"
+        },
+        {
+          "startFrame": 108,
+          "endFrame": 195,
+          "text": "and mocked tests cache by normalized call graph hash."
+        },
+        {
+          "startFrame": 193,
+          "endFrame": 303,
+          "text": "Edit one function, and SafeScript skips every unchanged test."
+        }
+      ]
     },
     "endCard": {
       "file": "vo/07-endcard.mp3",
-      "durationSec": 5.328,
-      "startFrame": 2410,
-      "startSec": 80.33,
-      "durationInFrames": 214,
-      "leadInFrames": 9
+      "durationSec": 4.536,
+      "startFrame": 2129,
+      "startSec": 70.97,
+      "durationInFrames": 191,
+      "leadInFrames": 9,
+      "cues": [
+        {
+          "startFrame": 12,
+          "endFrame": 45,
+          "text": "SafeScript."
+        },
+        {
+          "startFrame": 43,
+          "endFrame": 145,
+          "text": "Less code, provable least privilege, zero VM overhead."
+        }
+      ]
     }
   }
 }

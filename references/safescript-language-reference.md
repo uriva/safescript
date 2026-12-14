@@ -49,16 +49,20 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
   across local `.ss` modules via `bundleProgram`.
 - **Optional chaining & nullish coalescing:** `obj?.user?.email ?? "none"`,
   `arr?.[0]`.
-- **Higher-order iteration:** `map(fn, arr)`, `filter(fn, arr)`,
-  `reduce(fn, init, arr)`, `some(fn, arr)`, `every(fn, arr)`, `find(fn, arr)`,
-  `flatMap(fn, arr)`.
+- **Higher-order iteration:** `map(fn, arr)` and `filter(fn, arr)` (1-arg
+  `(el) => ...` or 2-arg indexed `(el, idx) => ...`), `reduce(fn, init, arr)`,
+  `some(fn, arr)`, `every(fn, arr)`, `find(fn, arr)`, `flatMap(fn, arr)`,
+  `sortBy(fn, arr)` (stable multi-key tuple sort), and bounded `range(n)` /
+  `range(start, end)`.
 - **Standard globals:** `JSON.parse`, `JSON.stringify`, `Object.keys`,
-  `Object.entries`, `Array.isArray`, `Math.floor`, `Math.ceil`, `Math.round`,
-  `Math.abs`, `Math.min`, `Math.max`.
-- **Contextual keywords & trailing commas:** `from`, `as`, `perms`, and `hash`
-  are only keywords inside `import` headers and can be used freely as variable,
-  parameter, or function names. Trailing commas are accepted in imports, call
-  arguments, objects, and arrays.
+  `Object.values`, `Object.entries`, `Object.fromEntries`, `Array.isArray`,
+  `Math.floor`, `Math.ceil`, `Math.round`, `Math.abs`, `Math.min`, `Math.max`,
+  `Math.pow`.
+- **Contextual keywords, wildcard `_` & trailing commas:** `from`, `as`,
+  `perms`, and `hash` are only keywords inside `import` headers and can be used
+  freely as variable, parameter, or function names; `_` is permitted as an
+  unused parameter wildcard (`(_, idx) => ...`). Trailing commas are accepted in
+  imports, parameter lists, function/HOF calls, objects, and arrays.
 
 - **Types (optional — inferred when omitted):**
   - Primitives: `string`, `number`, `boolean` (`any` / `unknown` also accepted
@@ -97,8 +101,8 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
     strings, numbers, booleans, and nullish values (and throw `TypeError` on
     objects/arrays—use `jsonStringify(obj)` for JSON).
   - `+` adds numbers or concatenates strings with primitives (`"Order #" + 42`).
-- **Object & Array spread:**
-  - Object spread: `nextState = { ...state, count: state.count + 1 }`
+- **Object & Array spread & computed keys:**
+  - Object spread & computed keys: `nextState = { ...state, [key]: val, count: state.count + 1 }`
   - Array spread: `nextItems = [...state.items, newItem]`
 - **UI tag expressions (desugars statically to `{ tag, attrs, on, children }`):**
   - Supports HTML tags (`<form onSubmit={add}>`, `<input name="company" required />`), built-in UI primitives (`<Card title="CRM">`, `<Table rows={items} />`, `<Stat label="MRR" value="$12k" />`, `<Badge variant="success">Won</Badge>`), fragments (`<>...</>`), `{/* comments */}`, `{...spread}`, and non-recursive user-defined Capitalized components.
@@ -112,29 +116,19 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
     `s.split(delim)`, `s.includes(sub)`, `s.toLowerCase()`, `s.toUpperCase()`,
     `s.trim()`, `s.startsWith(p)`, `s.endsWith(s)`, `s.replace(a, b)`,
     `s.replaceAll(a, b)`
-<<<<<<< HEAD
   - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`,
-    `arr.includes(item)`
-  - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`
-- **Iteration (`map`, `filter`, `reduce`):**
-  - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`)
-||||||| parent of 4a5a4c6 (feat(lang,ops,runtime): add optional chaining, top-level bindings, HOF sugar, stdlib ops, bundler, and host runtime helpers (0.1.60))
-  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`
-  - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`
-- **Iteration (`map`, `filter`, `reduce`):**
-  - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`)
-=======
-  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`
+    `arr.includes(item)`, `arr.reverse()` (non-mutating)
   - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`,
-    `Object.entries(o)`, `Array.isArray(x)`, `Math.floor/ceil/round/abs/min/max`
-- **Iteration (`map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`):**
-  - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`); also valid as a
-    void statement (`map((x) => sendHook(x), items)`)
->>>>>>> 4a5a4c6 (feat(lang,ops,runtime): add optional chaining, top-level bindings, HOF sugar, stdlib ops, bundler, and host runtime helpers (0.1.60))
-  - `filter(fn, array)` — parallel 1-arg predicate (`(el) => ...`)
+    `Object.values(o)`, `Object.entries(o)`, `Object.fromEntries(pairs)`,
+    `Array.isArray(x)`, `Math.floor/ceil/round/abs/min/max/pow`
+- **Iteration (`map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`, `sortBy`):**
+  - `map(fn, array)` — parallel transform (`(el) => ...` or `(el, idx) => ...`);
+    also valid as a void statement (`map((x) => sendHook(x), items)`)
+  - `filter(fn, array)` — parallel predicate (`(el) => ...` or `(el, idx) => ...`)
   - `reduce(fn, initial, array)` — sequential 2-arg fold (`(acc, el) => ...`)
   - `some(fn, array)`, `every(fn, array)`, `find(fn, array)`,
-    `flatMap(fn, array)` — desugared at parse time onto `map`/`filter`/`reduce`
+    `flatMap(fn, array)`, `sortBy(fn, array)` — desugared at parse time onto
+    `map`/`filter`/`reduce`/`arraySortBy`
   - Inline arrow functions inside `map`/`filter`/`reduce` **can read outer
     variables/parameters**:
     ```safescript
@@ -192,8 +186,13 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   (throws on object/array).
 - `len` / `length` **(unary `value`)**: `len(arrOrStr)` or `length(arrOrStr)` → `number` (or `x.length`).
 - `objectKeys` / `keys` **(unary `obj`)**: `keys(obj)` → `string[]`.
+- `objectValues` / `values` **(unary `obj`)**: `values(obj)` /
+  `Object.values(obj)` → `any[]`.
 - `objectEntries` / `entries` **(unary `obj`)**: `entries(obj)` /
   `Object.entries(obj)` → `[string, any][]`.
+- `objectFromEntries` / `fromEntries` **(unary `entries`)**:
+  `fromEntries(pairs)` / `Object.fromEntries(pairs)` → `object` (also powers
+  computed keys `{ [k]: v }`).
 - `merge`: `merge({ a: obj1, b: obj2 })` → `{ result: object }` (prefer
   `{ ...obj1, ...obj2 }`).
 - `pick` **(pos `obj, keys`)**: `pick(obj, ["id", "name"])` or
@@ -233,7 +232,7 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `parseNumber("ff", 16)` → `{ ok: boolean, value: number }`.
 - **Math (pure):** `mathFloor` (`Math.floor`), `mathCeil` (`Math.ceil`),
   `mathRound` (`Math.round`), `mathAbs` (`Math.abs`), `mathMin` (`Math.min`),
-  `mathMax` (`Math.max`).
+  `mathMax` (`Math.max`), `mathPow` (`Math.pow`).
 - `urlEncode` **(unary `text`)**: `urlEncode(str)` → `{ encoded: string }`.
 - `base64urlEncode` **(unary `text`)**: `base64urlEncode(str)` →
   `{ encoded: string }`.
@@ -259,6 +258,12 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `map`/`filter` loops to join two arrays without hitting the step budget).
 - `arrayConcat` **(unary `parts`)**: `arrayConcat([arr1, arr2])` → `any[]`
   (prefer `[...arr1, ...arr2]`).
+- `arrayReverse` / `reverse` **(unary `array`)**: `reverse(arr)` /
+  `arr.reverse()` → non-mutating reversed copy.
+- `arraySortBy` **(pos `items, keys`)**: stable deterministic sort by parallel
+  keys (prefer `sortBy((x) => [-x.score, x.name], arr)`).
+- `range` **(pos `start, end?`)**: `range(n)` → `[0..n-1]`,
+  `range(start, end)` → `[start..end-1]` (bounded).
 - `arrayJoin` / `join` **(unary `array`, pos `array, delimiter?`)**:
   `join(arr, ", ")` or `arr.join(", ")` → `string`.
 

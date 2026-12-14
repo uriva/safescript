@@ -584,3 +584,137 @@ Deno.test("createRuntime, hostOp, secretOp, createGuardOps, and createHttpHandle
   assertEquals(got.status, 200);
   assertEquals(await got.json(), { id: "42" });
 });
+
+Deno.test("computed object keys, Object.values/fromEntries, sortBy, reverse, range, Math.pow, and indexed map/filter", async () => {
+  const prog = parseSource(`
+    main = (items, dynKey) => {
+      indexed = map((x, i) => ({ name: x.name, score: x.score, idx: i }), items)
+      evenOnly = filter((x, i) => i % 2 == 0, indexed)
+      sorted = sortBy((x) => [-x.score, x.name], filter((x) => x.score > 0, indexed))
+      byKey = reduce((acc, x) => ({ ...acc, [x.name]: x.score }), { [dynKey]: 99 }, items)
+      rebuilt = Object.fromEntries(map((e) => [e[0], e[1] * 2], Object.entries(byKey)))
+      return {
+        evenCount: evenOnly.length,
+        sortedNames: map((x) => x.name, sorted),
+        rev: [1, 2, 3].reverse(),
+        rng1: range(4),
+        rng2: range(2, 5),
+        pow: Math.pow(10, 3),
+        vals: Object.values(byKey),
+        rebuilt,
+      }
+    }
+  `);
+  const items = [
+    { name: "b", score: 10 },
+    { name: "a", score: 10 },
+    { name: "c", score: 25 },
+    { name: "z", score: 0 },
+  ];
+  const res = await interpret(prog, "main", { items, dynKey: "init" }, dummyCtx);
+  assertEquals(res, {
+    evenCount: 2,
+    sortedNames: ["c", "a", "b"],
+    rev: [3, 2, 1],
+    rng1: [0, 1, 2, 3],
+    rng2: [2, 3, 4],
+    pow: 1000,
+    vals: [99, 10, 10, 25, 0],
+    rebuilt: { init: 198, b: 20, a: 20, c: 50, z: 0 },
+  });
+  // Verify transpilers emit valid code referencing the new ops
+  const ts = toTypescript(prog, "main");
+  assertEquals(ts.includes("arraySortBy"), true);
+  assertEquals(ts.includes("objectFromEntries"), true);
+  const py = toPython(prog, "main");
+  assertEquals(py.includes("_op_array_sort_by"), true);
+  assertEquals(py.includes("_op_object_from_entries"), true);
+});
+
+Deno.test("wildcard '_' param, trailing commas everywhere, and returning-if local scoping", async () => {
+  const prog = parseSource(`
+    helper = (
+      a: number,
+      b: number,
+    ) => a + b
+
+    main = (xs: number[]) => {
+      if xs.length == 1 {
+        item = xs[0]
+        return [item]
+      }
+      zeros = map((_) => 0, range(2),)
+      evens = filter((_, idx) => idx % 2 == 0, xs,)
+      doubled = map((n) => {
+        item = helper(
+          n,
+          n,
+        )
+        return item
+      }, evens,)
+      return [...zeros, ...doubled]
+    }
+  `);
+  assertEquals(await interpret(prog, "main", { xs: [7] }, dummyCtx), [7]);
+  assertEquals(await interpret(prog, "main", { xs: [1, 2, 3, 4] }, dummyCtx), [
+    0,
+    0,
+    2,
+    6,
+  ]);
+});
+
+Deno.test("createHttpHandler supports text responses, cors, defaultHeaders, origin, jsonError, and notFound", async () => {
+  const files: Record<string, string> = {
+    "/app/routes.ss": `
+      routes = () => [
+        { method: "GET", path: "/csv", module: "h.ss", fn: "csv", readOnly: true },
+        { method: "POST", path: "/echo", module: "h.ss", fn: "echo" },
+      ]
+    `,
+    "/app/h.ss": `
+      csv = (origin) => ({
+        status: 200,
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
+        text: \`origin,\${origin}\\n\`,
+      })
+      echo = (body, jsonError) => jsonError
+        ? { status: 400, body: { code: "invalid_json" } }
+        : { status: 200, body: { got: body } }
+    `,
+  };
+  const runtime = createRuntime({
+    loadSource: (spec) =>
+      Promise.resolve({ path: `/app/${spec}`, source: files[`/app/${spec}`] }),
+  });
+  const { handleRequest } = createHttpHandler({
+    runtime,
+    routesModule: { module: "routes.ss" },
+    cors: true,
+    defaultHeaders: (_req, url) => ({ "X-Origin": url.origin }),
+    notFound: () => new Response("custom 404", { status: 404 }),
+  });
+
+  const opt = await handleRequest(
+    new Request("https://demo.test/csv", { method: "OPTIONS" }),
+  );
+  assertEquals(opt.status, 204);
+  assertEquals(opt.headers.get("Access-Control-Allow-Origin"), "*");
+
+  const csvRes = await handleRequest(new Request("https://demo.test/csv"));
+  assertEquals(csvRes.status, 200);
+  assertEquals(csvRes.headers.get("Content-Type"), "text/csv; charset=utf-8");
+  assertEquals(csvRes.headers.get("X-Origin"), "https://demo.test");
+  assertEquals(await csvRes.text(), "origin,https://demo.test\n");
+
+  const badJson = await handleRequest(
+    new Request("https://demo.test/echo", { method: "POST", body: "{bad" }),
+  );
+  assertEquals(badJson.status, 400);
+  assertEquals(await badJson.json(), { code: "invalid_json" });
+
+  const nf = await handleRequest(new Request("https://demo.test/missing"));
+  assertEquals(nf.status, 404);
+  assertEquals(nf.headers.get("X-Origin"), "https://demo.test");
+  assertEquals(await nf.text(), "custom 404");
+});

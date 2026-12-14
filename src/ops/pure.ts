@@ -1221,3 +1221,158 @@ export const arrayConcat = op({
     return out;
   },
 });
+
+export const objectValues = op({
+  input: z.object({ obj: z.unknown() }),
+  output: z.array(z.unknown()),
+  tags: ["pure"],
+  resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
+  run: ({ obj }) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+      return Promise.resolve([]);
+    }
+    const rec = obj as Record<string, unknown>;
+    return Promise.resolve(
+      Object.entries(rec)
+        .filter(([k]) => !FORBIDDEN_OBJECT_KEYS.has(k))
+        .map(([, v]) => v),
+    );
+  },
+});
+
+export const objectFromEntries = op({
+  input: z.object({ entries: z.array(z.unknown()) }),
+  output: z.record(z.string(), z.unknown()),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: ({ entries }) => {
+    if (entries.length > MAX_ARRAY_LENGTH) {
+      return Promise.reject(
+        new Error(
+          `objectFromEntries input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
+        ),
+      );
+    }
+    const out: Record<string, unknown> = {};
+    for (const pair of entries) {
+      if (!Array.isArray(pair) || pair.length < 2) {
+        return Promise.reject(
+          new TypeError("objectFromEntries expects [key, value] pairs"),
+        );
+      }
+      const key = String(pair[0]);
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
+      defineSafeProp(out, key, pair[1]);
+    }
+    return Promise.resolve(out);
+  },
+});
+
+export const arrayReverse = op({
+  input: z.object({ array: z.array(z.unknown()) }),
+  output: z.array(z.unknown()),
+  tags: ["pure"],
+  resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
+  run: ({ array }) => {
+    if (array.length > MAX_ARRAY_LENGTH) {
+      return Promise.reject(
+        new Error(
+          `arrayReverse input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
+        ),
+      );
+    }
+    return Promise.resolve([...array].reverse());
+  },
+});
+
+const compareSortKeys = (a: unknown, b: unknown): number => {
+  if (a === b) return 0;
+  if (a === null || a === undefined) return 1;
+  if (b === null || b === undefined) return -1;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const minLen = Math.min(a.length, b.length);
+    for (let i = 0; i < minLen; i++) {
+      const cmp = compareSortKeys(a[i], b[i]);
+      if (cmp !== 0) return cmp;
+    }
+    return a.length - b.length;
+  }
+  if (typeof a === "number" && typeof b === "number") {
+    if (Number.isNaN(a) && Number.isNaN(b)) return 0;
+    if (Number.isNaN(a)) return 1;
+    if (Number.isNaN(b)) return -1;
+    return a - b;
+  }
+  if (typeof a === "boolean" && typeof b === "boolean") {
+    return (a ? 1 : 0) - (b ? 1 : 0);
+  }
+  const sa = String(a);
+  const sb = String(b);
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+};
+
+export const arraySortBy = op({
+  input: z.object({
+    items: z.array(z.unknown()),
+    keys: z.array(z.unknown()),
+  }),
+  output: z.array(z.unknown()),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 2, diskBytes: 0 },
+  run: ({ items, keys }) => {
+    if (items.length > MAX_ARRAY_LENGTH) {
+      return Promise.reject(
+        new Error(
+          `arraySortBy input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
+        ),
+      );
+    }
+    if (items.length !== keys.length) {
+      return Promise.reject(
+        new Error(
+          `arraySortBy expects items and keys of equal length, got ${items.length} and ${keys.length}`,
+        ),
+      );
+    }
+    const indices = items.map((_, i) => i);
+    indices.sort((i, j) => compareSortKeys(keys[i], keys[j]) || i - j);
+    return Promise.resolve(indices.map((i) => items[i]));
+  },
+});
+
+export const range = op({
+  input: z.object({
+    start: z.number().optional(),
+    end: z.number().optional(),
+  }),
+  output: z.array(z.number()),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
+  run: ({ start, end }) => {
+    const from = end === undefined ? 0 : (start ?? 0);
+    const to = end === undefined ? (start ?? 0) : end;
+    if (!Number.isInteger(from) || !Number.isInteger(to)) {
+      return Promise.reject(
+        new RangeError(`range expects integer bounds, got (${from}, ${to})`),
+      );
+    }
+    const count = to - from;
+    if (count <= 0) return Promise.resolve([]);
+    if (count > MAX_ARRAY_LENGTH) {
+      return Promise.reject(
+        new RangeError(
+          `range length (${count}) exceeds maximum allowed (${MAX_ARRAY_LENGTH})`,
+        ),
+      );
+    }
+    return Promise.resolve(Array.from({ length: count }, (_, i) => from + i));
+  },
+});
+
+export const mathPow = op({
+  input: z.object({ a: z.number(), b: z.number() }),
+  output: z.number(),
+  tags: ["pure"],
+  resources: { memoryBytes: 128, runtimeMs: 0, diskBytes: 0 },
+  run: ({ a, b }) => Promise.resolve(Math.pow(a, b)),
+});

@@ -89,6 +89,30 @@ const buildOpEntries = (strip: boolean): Record<string, string> => ({
   entries: strip
     ? `entries: async (args) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k))\n      : [],`
     : `entries: async (args: { obj: Record<string, unknown> }) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k))\n      : [],`,
+  objectValues: strip
+    ? `objectValues: async (args) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k)).map(([, v]) => v)\n      : [],`
+    : `objectValues: async (args: { obj: Record<string, unknown> }) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k)).map(([, v]) => v)\n      : [],`,
+  values: strip
+    ? `values: async (args) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k)).map(([, v]) => v)\n      : [],`
+    : `values: async (args: { obj: Record<string, unknown> }) =>\n    args.obj && typeof args.obj === "object" && !Array.isArray(args.obj)\n      ? _Object.entries(args.obj).filter(([k]) => !_FORBIDDEN_KEYS.has(k)).map(([, v]) => v)\n      : [],`,
+  objectFromEntries: strip
+    ? `objectFromEntries: async (args) => {\n    const out = {};\n    for (const pair of args.entries) {\n      const k = String(pair[0]);\n      if (!_FORBIDDEN_KEYS.has(k)) _defineSafeProp(out, k, pair[1]);\n    }\n    return out;\n  },`
+    : `objectFromEntries: async (args: { entries: Array<[unknown, unknown]> }) => {\n    const out: Record<string, unknown> = {};\n    for (const pair of args.entries) {\n      const k = String(pair[0]);\n      if (!_FORBIDDEN_KEYS.has(k)) _defineSafeProp(out, k, pair[1]);\n    }\n    return out;\n  },`,
+  fromEntries: strip
+    ? `fromEntries: async (args) => {\n    const out = {};\n    for (const pair of args.entries) {\n      const k = String(pair[0]);\n      if (!_FORBIDDEN_KEYS.has(k)) _defineSafeProp(out, k, pair[1]);\n    }\n    return out;\n  },`
+    : `fromEntries: async (args: { entries: Array<[unknown, unknown]> }) => {\n    const out: Record<string, unknown> = {};\n    for (const pair of args.entries) {\n      const k = String(pair[0]);\n      if (!_FORBIDDEN_KEYS.has(k)) _defineSafeProp(out, k, pair[1]);\n    }\n    return out;\n  },`,
+  arrayReverse: strip
+    ? `arrayReverse: async (args) => [...args.array].reverse(),`
+    : `arrayReverse: async (args: { array: unknown[] }) => [...args.array].reverse(),`,
+  reverse: strip
+    ? `reverse: async (args) => [...args.array].reverse(),`
+    : `reverse: async (args: { array: unknown[] }) => [...args.array].reverse(),`,
+  arraySortBy: strip
+    ? `arraySortBy: async (args) => {\n    const cmp = (a, b) => {\n      if (a === b) return 0;\n      if (a === null || a === undefined) return 1;\n      if (b === null || b === undefined) return -1;\n      if (Array.isArray(a) && Array.isArray(b)) {\n        for (let i = 0; i < Math.min(a.length, b.length); i++) {\n          const c = cmp(a[i], b[i]);\n          if (c !== 0) return c;\n        }\n        return a.length - b.length;\n      }\n      if (typeof a === "number" && typeof b === "number") return a - b;\n      if (typeof a === "boolean" && typeof b === "boolean") return (a ? 1 : 0) - (b ? 1 : 0);\n      const sa = String(a), sb = String(b);\n      return sa < sb ? -1 : sa > sb ? 1 : 0;\n    };\n    const idxs = args.items.map((_, i) => i);\n    idxs.sort((i, j) => cmp(args.keys[i], args.keys[j]) || i - j);\n    return idxs.map((i) => args.items[i]);\n  },`
+    : `arraySortBy: async (args: { items: unknown[]; keys: unknown[] }) => {\n    const cmp = (a: unknown, b: unknown): number => {\n      if (a === b) return 0;\n      if (a === null || a === undefined) return 1;\n      if (b === null || b === undefined) return -1;\n      if (Array.isArray(a) && Array.isArray(b)) {\n        for (let i = 0; i < Math.min(a.length, b.length); i++) {\n          const c = cmp(a[i], b[i]);\n          if (c !== 0) return c;\n        }\n        return a.length - b.length;\n      }\n      if (typeof a === "number" && typeof b === "number") return a - b;\n      if (typeof a === "boolean" && typeof b === "boolean") return (a ? 1 : 0) - (b ? 1 : 0);\n      const sa = String(a), sb = String(b);\n      return sa < sb ? -1 : sa > sb ? 1 : 0;\n    };\n    const idxs = args.items.map((_, i) => i);\n    idxs.sort((i, j) => cmp(args.keys[i], args.keys[j]) || i - j);\n    return idxs.map((i) => args.items[i]);\n  },`,
+  range: strip
+    ? `range: async (args) => {\n    const from = args.end === undefined ? 0 : (args.start ?? 0);\n    const to = args.end === undefined ? (args.start ?? 0) : args.end;\n    const n = Math.max(0, to - from);\n    if (n > 100000) throw new RangeError("range exceeds maximum allowed");\n    return Array.from({ length: n }, (_, i) => from + i);\n  },`
+    : `range: async (args: { start?: number; end?: number }) => {\n    const from = args.end === undefined ? 0 : (args.start ?? 0);\n    const to = args.end === undefined ? (args.start ?? 0) : args.end;\n    const n = Math.max(0, to - from);\n    if (n > 100000) throw new RangeError("range exceeds maximum allowed");\n    return Array.from({ length: n }, (_, i) => from + i);\n  },`,
   typeOf: strip
     ? `typeOf: async (args) =>\n    args.value === null ? "null" : Array.isArray(args.value) ? "array" : typeof args.value,`
     : `typeOf: async (args: { value: unknown }) =>\n    args.value === null ? "null" : Array.isArray(args.value) ? "array" : typeof args.value,`,
@@ -225,6 +249,9 @@ const buildOpEntries = (strip: boolean): Record<string, string> => ({
   mathMax: strip
     ? `mathMax: async (args) => Math.max(args.a, args.b),`
     : `mathMax: async (args: { a: number; b: number }) => Math.max(args.a, args.b),`,
+  mathPow: strip
+    ? `mathPow: async (args) => Math.pow(args.a, args.b),`
+    : `mathPow: async (args: { a: number; b: number }) => Math.pow(args.a, args.b),`,
   generateEd25519KeyPair: strip
     ? `generateEd25519KeyPair: async () => {\n    const kp = await _crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);\n    return {\n      publicKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", kp.publicKey))),\n      privateKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("pkcs8", kp.privateKey))),\n    };\n  },`
     : `generateEd25519KeyPair: async () => {\n    const kp = await _crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]) as CryptoKeyPair;\n    return {\n      publicKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("raw", kp.publicKey))),\n      privateKey: _b64url(new Uint8Array(await _crypto.subtle.exportKey("pkcs8", kp.privateKey))),\n    };\n  },`,
@@ -360,8 +387,8 @@ const buildPreamble = (
 
   lines.push(
     strip
-      ? `const _mapAsync = async (arr, fn) =>\n  Promise.all(arr.map(fn));\n\nconst _filterAsync = async (arr, fn) => {\n  const results = await Promise.all(arr.map(async (el) => ({ el, keep: await fn(el) })));\n  return results.filter((r) => r.keep).map((r) => r.el);\n};\n\nconst _reduceAsync = async (arr, fn, init) => {\n  let acc = init;\n  for (const el of arr) acc = await fn(acc, el);\n  return acc;\n};`
-      : `const _mapAsync = async <T, U>(arr: T[], fn: (el: T) => Promise<U>): Promise<U[]> =>\n  Promise.all(arr.map(fn));\n\nconst _filterAsync = async <T>(arr: T[], fn: (el: T) => Promise<boolean>): Promise<T[]> => {\n  const results = await Promise.all(arr.map(async (el) => ({ el, keep: await fn(el) })));\n  return results.filter((r) => r.keep).map((r) => r.el);\n};\n\nconst _reduceAsync = async <T, U>(arr: T[], fn: (acc: U, el: T) => Promise<U>, init: U): Promise<U> => {\n  let acc = init;\n  for (const el of arr) acc = await fn(acc, el);\n  return acc;\n};`,
+      ? `const _mapAsync = async (arr, fn) =>\n  Promise.all(arr.map((el, i) => fn(el, i)));\n\nconst _filterAsync = async (arr, fn) => {\n  const results = await Promise.all(arr.map(async (el, i) => ({ el, keep: await fn(el, i) })));\n  return results.filter((r) => r.keep).map((r) => r.el);\n};\n\nconst _reduceAsync = async (arr, fn, init) => {\n  let acc = init;\n  for (const el of arr) acc = await fn(acc, el);\n  return acc;\n};`
+      : `const _mapAsync = async <T, U>(arr: T[], fn: (el: T, idx: number) => Promise<U>): Promise<U[]> =>\n  Promise.all(arr.map((el, i) => fn(el, i)));\n\nconst _filterAsync = async <T>(arr: T[], fn: (el: T, idx: number) => Promise<boolean>): Promise<T[]> => {\n  const results = await Promise.all(arr.map(async (el, i) => ({ el, keep: await fn(el, i) })));\n  return results.filter((r) => r.keep).map((r) => r.el);\n};\n\nconst _reduceAsync = async <T, U>(arr: T[], fn: (acc: U, el: T) => Promise<U>, init: U): Promise<U> => {\n  let acc = init;\n  for (const el of arr) acc = await fn(acc, el);\n  return acc;\n};`,
   );
 
   return lines.join("\n\n") + "\n";
@@ -459,13 +486,18 @@ const emitValue = (
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
       const param = fn.params[0].name;
+      const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
+      const idxParam = hasIdx ? fn.params[1].name : null;
       const capProps = (v.captures ?? [])
         .map((c) => `${escapeStr(c.key)}: ${emitValue(c.value, fns, ioOps)}`)
         .join(", ");
-      const callArg = capProps ? `{ ${param}, ${capProps} }` : `{ ${param} }`;
+      const headParams = idxParam ? `${param}, ${idxParam}` : param;
+      const callArg = capProps
+        ? `{ ${headParams}, ${capProps} }`
+        : `{ ${headParams} }`;
       return `await _mapAsync(${
         emitValue(v.array, fns, ioOps)
-      }, async (${param}) => await ${fnName}(${callArg}, _ctx))`;
+      }, async (${headParams}) => await ${fnName}(${callArg}, _ctx))`;
     }
     case "filter": {
       if (v.fn.kind === "override") {
@@ -477,13 +509,18 @@ const emitValue = (
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
       const param = fn.params[0].name;
+      const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
+      const idxParam = hasIdx ? fn.params[1].name : null;
       const capProps = (v.captures ?? [])
         .map((c) => `${escapeStr(c.key)}: ${emitValue(c.value, fns, ioOps)}`)
         .join(", ");
-      const callArg = capProps ? `{ ${param}, ${capProps} }` : `{ ${param} }`;
+      const headParams = idxParam ? `${param}, ${idxParam}` : param;
+      const callArg = capProps
+        ? `{ ${headParams}, ${capProps} }`
+        : `{ ${headParams} }`;
       return `await _filterAsync(${
         emitValue(v.array, fns, ioOps)
-      }, async (${param}) => await ${fnName}(${callArg}, _ctx))`;
+      }, async (${headParams}) => await ${fnName}(${callArg}, _ctx))`;
     }
     case "reduce": {
       if (v.fn.kind === "override") {

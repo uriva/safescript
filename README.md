@@ -290,10 +290,12 @@ Arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons (`==`, `!=`, `<`, `>`, `<=`,
 concatenation (`+` and template literals `` `hello ${name}` ``), unary negation
 (`-x`), ternary (`cond ? a : b`), dot/index and optional chaining (`obj.field`,
 `obj?.field`, `arr[i]`, `arr?.[i]`), array literals with spread
-(`[a, ...rest, b]`), object literals with shorthand and spread
-(`{ ...state, key: val, shorthand }`), trailing commas, and parenthesized
+(`[a, ...rest, b]`), object literals with shorthand, computed keys, and spread
+(`{ ...state, [dynKey]: val, key: val, shorthand }`), trailing commas (in
+imports, parameter lists, calls, objects, and arrays), and parenthesized
 grouping (`(a + b) * c`). Import-header words (`from`, `as`, `perms`, `hash`)
-are contextual keywords and can be used freely as regular identifiers.
+are contextual keywords and can be used freely as regular identifiers, and `_`
+is allowed as an unused parameter wildcard (`(_, idx) => ...`).
 
 Ternary is right-associative, so `a ? b : c ? d : e` means
 `a ? b : (c ? d : e)`. Operator precedence follows the standard math/C
@@ -391,9 +393,9 @@ processNamed = (numbers: number[]): number => {
 The function comes first, the array comes last. For `reduce`, the initial
 accumulator value goes in the middle: `reduce(fn, initial, array)`.
 
-Function arity is enforced. `map` and `filter` require a function that takes
-exactly one parameter. `reduce` requires a function that takes exactly two
-(accumulator, element).
+Function arity is enforced. `map` and `filter` accept a 1-parameter function
+`(el) => ...` or a 2-parameter indexed function `(el, idx) => ...`. `reduce`
+requires a 2-parameter function `(acc, el) => ...`.
 
 `map` and `filter` execute in parallel via `Promise.all`. This matters when your
 mapped function does network calls. `reduce` executes sequentially since each
@@ -404,9 +406,12 @@ must refer to a function defined in the same program or imported from another
 file.
 
 Additional higher-order helpers — `some(fn, arr)`, `every(fn, arr)`,
-`find(fn, arr)`, and `flatMap(fn, arr)` — desugar onto `map`/`filter`/`reduce`
-at parse time. `map(fn, arr)` can also be used as a void statement for
-side-effecting iteration (for example, dispatching per-item host ops).
+`find(fn, arr)`, `flatMap(fn, arr)`, and `sortBy(fn, arr)` (stable multi-key
+tuple sort, e.g. `sortBy((x) => [-x.score, x.name], items)`) — desugar onto
+`map`/`filter`/`reduce`/`arraySortBy` at parse time. `map(fn, arr)` can also be
+used as a void statement for side-effecting iteration (for example, dispatching
+per-item host ops), and bounded `range(n)` / `range(start, end)` provides
+finite integer iteration without loops.
 
 ### UI Tag Expressions
 
@@ -569,7 +574,9 @@ produces a single merged `Program` ready for `computeSignature` and `interpret`.
 | `len({ value })` / `length({ value })`                   | Get length of string or array                 |
 | `objectKeys({ obj })`                                    | Get array of object's property keys           |
 | `keys({ obj })`                                          | Alias for `objectKeys`                        |
+| `objectValues({ obj })` / `values({ obj })`              | Get array of object's property values (`Object.values`) |
 | `objectEntries({ obj })` / `entries({ obj })`            | Get `[key, value]` pairs (`Object.entries`)   |
+| `objectFromEntries({ entries })` / `fromEntries(...)`    | Build object from `[key, value]` pairs (`Object.fromEntries`) |
 | `typeOf({ value })`                                      | Get runtime type of value                     |
 | `typeof({ value })`                                      | Alias for `typeOf`                            |
 | `buildMultipartBody({ fields?, files? })`                | Build raw multipart/form-data body & boundary |
@@ -600,6 +607,9 @@ produces a single merged `Program` ready for `computeSignature` and `interpret`.
 | `arrayIncludes({ array, item })`                         | Check if array includes item                  |
 | `indexBy({ array, key })`                                | Index array of objects by key field (O(1) lookup) |
 | `arrayConcat({ parts })`                                 | Concatenate array segments                    |
+| `arrayReverse({ array })` / `reverse({ array })`         | Non-mutating reversed copy (`arr.reverse()`)  |
+| `arraySortBy({ items, keys })`                           | Stable deterministic sort (`sortBy(fn, arr)`) |
+| `range({ start?, end? })`                                | Bounded integer sequence `range(n)` / `range(a, b)` |
 | `arrayJoin({ array, delimiter? })` / `join(...)`         | Join array elements into string               |
 | `doc({ target?, text })`                                 | Attach module or function markdown doc        |
 | `assert({ condition, message? })`                        | Assert condition or throw error               |
@@ -608,7 +618,7 @@ produces a single merged `Program` ready for `computeSignature` and `interpret`.
 | `parseUrl({ url })`                                      | Non-throwing URL parser                       |
 | `parseNumber({ text, radix? })`                          | Non-throwing number / radix integer parser    |
 | `mathFloor` / `mathCeil` / `mathRound` / `mathAbs`       | Pure math ops (`Math.floor/ceil/round/abs`)   |
-| `mathMin` / `mathMax`                                    | Pure min/max (`Math.min/max`)                 |
+| `mathMin` / `mathMax` / `mathPow`                        | Pure math ops (`Math.min/max/pow`)            |
 
 ### Crypto
 
@@ -695,10 +705,12 @@ For applications embedding multiple `.ss` modules with custom host ops,
   bundled `.ss` programs, executes handlers, computes signatures, and runs
   `verifyPolicies()` against allowed hosts, secrets, disallowed effects, and
   explicit secret-to-host flows
-- `createHttpHandler({ runtime, routes | routesModule, authenticate | authModule, withLock })`
+- `createHttpHandler({ runtime, routes | routesModule, authenticate | authModule, withLock, cors, defaultHeaders, notFound })`
   — standard Web `Request` → `Response` router with URLPattern matching,
-  declarative `.ss` routes/auth, keyed lock templates (`lock: "account:{accountId}"`),
-  and startup static policy verification
+  declarative `.ss` routes/auth, JSON and `text` responses (CSV/markdown/plain),
+  `origin`/`pathname`/`jsonError` handler args, keyed lock templates
+  (`lock: "account:{accountId}"`), CORS preflight, and startup static policy
+  verification
 
 ### Hosting: propagation and concurrency
 

@@ -342,14 +342,33 @@ export type HttpAuthOutcome<AuthMeta = Record<string, unknown>> =
   | { readonly ok: true; readonly context: AuthMeta }
   | { readonly ok: false; readonly status: number; readonly body: unknown };
 
-const jsonResponse = (
-  body: unknown,
-  status = 200,
-  headers?: Record<string, string>,
-): Response =>
-  status === 204
-    ? new Response(null, { status: 204, headers })
-    : Response.json(body, { status, headers });
+const buildResponse = (
+  result: {
+    readonly status: number;
+    readonly body?: unknown;
+    readonly text?: string;
+    readonly headers?: Record<string, string>;
+  },
+  extraHeaders?: Record<string, string>,
+): Response => {
+  const headers = new Headers(extraHeaders);
+  if (result.headers) {
+    for (const [k, v] of Object.entries(result.headers)) headers.set(k, v);
+  }
+  if (result.status === 204) {
+    return new Response(null, { status: 204, headers });
+  }
+  if (typeof result.text === "string") {
+    return new Response(result.text, { status: result.status, headers });
+  }
+  if (!headers.has("content-type")) {
+    headers.set("content-type", "application/json; charset=utf-8");
+  }
+  return new Response(JSON.stringify(result.body), {
+    status: result.status,
+    headers,
+  });
+};
 
 const resolveLockKey = <AuthMeta extends Record<string, unknown>>(
   r: HttpRoute<AuthMeta>,
@@ -382,6 +401,15 @@ export const createHttpHandler = <
   }) => Promise<HttpAuthOutcome<AuthMeta>>;
   readonly withLock?: <T>(key: string, fn: () => Promise<T>) => Promise<T>;
   readonly healthPath?: string;
+  readonly cors?: boolean;
+  readonly defaultHeaders?: (
+    req: Request,
+    url: URL,
+  ) => Readonly<Record<string, string>>;
+  readonly notFound?: (
+    req: Request,
+    url: URL,
+  ) => Response | Promise<Response>;
   readonly extraPolicies?: readonly RuntimePolicy[];
   readonly secretHostAllowlist?: Readonly<Record<string, readonly string[]>>;
 }): HttpHandler => {
@@ -426,11 +454,31 @@ export const createHttpHandler = <
 
   const handleRequest = async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
+    const baseHeaders: Record<string, string> = {
+      ...(config.cors
+        ? {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Methods":
+            "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers":
+            "Content-Type, Authorization, Idempotency-Key",
+        }
+        : {}),
+      ...(config.defaultHeaders ? config.defaultHeaders(req, url) : {}),
+    };
+
+    if (config.cors && req.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: baseHeaders });
+    }
+
     if (
       config.healthPath && req.method === "GET" &&
       url.pathname === config.healthPath
     ) {
-      return jsonResponse({ ok: true, runtime: "safescript" });
+      return buildResponse(
+        { status: 200, body: { ok: true, runtime: "safescript" } },
+        baseHeaders,
+      );
     }
 
     const compiled = await getCompiledRoutes();
@@ -459,7 +507,10 @@ export const createHttpHandler = <
           })
           : { ok: true, context: {} as AuthMeta };
       if (!authRes.ok) {
-        return jsonResponse(authRes.body, authRes.status);
+        return buildResponse(
+          { status: authRes.status, body: authRes.body },
+          baseHeaders,
+        );
       }
       const authContext = authRes.context;
 
@@ -467,31 +518,55 @@ export const createHttpHandler = <
           req.method === "DELETE"
         ? ""
         : await req.text();
-      const body = r.rawBody ? rawText : (() => {
-        if (!rawText) return null;
-        try {
-          return JSON.parse(rawText);
-        } catch {
-          return null;
-        }
-      })();
+      const parsedBody = r.rawBody
+        ? { body: rawText as unknown, jsonError: false }
+        : (() => {
+          if (!rawText) return { body: null, jsonError: false };
+          try {
+            return { body: JSON.parse(rawText), jsonError: false };
+          } catch {
+            return { body: null, jsonError: true };
+          }
+        })();
 
       const invoke = () =>
         config.runtime.run<{
           readonly status: number;
           readonly body?: unknown;
+          readonly text?: string;
           readonly headers?: Record<string, string>;
-        }>(r.module, r.fn, { params, query, headers, body, ...authContext });
+        }>(r.module, r.fn, {
+          params,
+          query,
+          headers,
+          body: parsedBody.body,
+          jsonError: parsedBody.jsonError,
+          origin: url.origin,
+          pathname: url.pathname,
+          ...authContext,
+        });
 
       const lockKey = resolveLockKey(r, params, authContext);
       const result = lockKey && config.withLock
         ? await config.withLock(lockKey, invoke)
         : await invoke();
 
-      return jsonResponse(result.body, result.status, result.headers);
+      return buildResponse(result, baseHeaders);
     }
 
-    return jsonResponse({ error: "Not found", code: "NOT_FOUND" }, 404);
+    if (config.notFound) {
+      const res = await config.notFound(req, url);
+      const merged = new Headers(res.headers);
+      for (const [k, v] of Object.entries(baseHeaders)) {
+        if (!merged.has(k)) merged.set(k, v);
+      }
+      return new Response(res.body, { status: res.status, headers: merged });
+    }
+
+    return buildResponse(
+      { status: 404, body: { error: "Not found", code: "NOT_FOUND" } },
+      baseHeaders,
+    );
   };
 
   const verifyPolicies = async (): Promise<readonly PolicyCheckResult[]> => {

@@ -356,30 +356,40 @@ const evalOp = async (
       const val = await evalNode(ca.value, dag, cache, env, registry, exec);
       capEntries.push([ca.key.slice(4), val]);
     }
-    const expectedArity = 1 + capArgs.length;
-    if (innerDag.params.length !== expectedArity) {
+    const nonCapArity = innerDag.params.length - capArgs.length;
+    if (nonCapArity !== 1 && nonCapArity !== 2) {
       throw new Error(
-        `${node.label} fn '${innerDag.label}' must take 1 parameter, got ${innerDag.params.length}`,
+        `${node.label} fn '${innerDag.label}' must take 1 or 2 parameters, got ${nonCapArity}`,
       );
     }
     const pname = innerDag.params[0].name;
-    const buildIterArgs = (el: unknown): Record<string, unknown> => {
+    const idxName = nonCapArity === 2 ? innerDag.params[1].name : null;
+    const buildIterArgs = (
+      el: unknown,
+      idx: number,
+    ): Record<string, unknown> => {
       const callArgs: Record<string, unknown> = {};
       for (const [k, v] of capEntries) defineSafeProp(callArgs, k, v);
       defineSafeProp(callArgs, pname, el);
+      if (idxName !== null) defineSafeProp(callArgs, idxName, idx);
       return callArgs;
     };
     const nextExec: ExecState = { ...exec, depth: exec.depth + 1 };
     if (node.label === "__map") {
       return Promise.all(
-        arr.map((el) =>
-          executeDagInternal(innerDag, buildIterArgs(el), registry, nextExec)
+        arr.map((el, idx) =>
+          executeDagInternal(
+            innerDag,
+            buildIterArgs(el, idx),
+            registry,
+            nextExec,
+          )
         ),
       );
     }
     const flags = await Promise.all(
-      arr.map((el) =>
-        executeDagInternal(innerDag, buildIterArgs(el), registry, nextExec)
+      arr.map((el, idx) =>
+        executeDagInternal(innerDag, buildIterArgs(el, idx), registry, nextExec)
       ),
     );
     return arr.filter((_, i) => flags[i]);

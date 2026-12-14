@@ -270,6 +270,61 @@ async def _op_object_entries(args: dict) -> list:
     return [[k, v] for k, v in target.items() if not _is_forbidden_key(k)] if _builtins.isinstance(target, _builtins.dict) else []
 
 
+async def _op_object_values(args: dict) -> list:
+    target = args.get("obj")
+    return [v for k, v in target.items() if not _is_forbidden_key(k)] if _builtins.isinstance(target, _builtins.dict) else []
+
+
+async def _op_object_from_entries(args: dict) -> dict:
+    out = {}
+    for pair in args["entries"]:
+        k = _builtins.str(pair[0])
+        if not _is_forbidden_key(k):
+            out[k] = pair[1]
+    return out
+
+
+async def _op_array_reverse(args: dict) -> list:
+    return _builtins.list(_builtins.reversed(args["array"]))
+
+
+def _sort_key_tuple(v):
+    if v is None:
+        return (4, 0)
+    if _builtins.isinstance(v, _builtins.bool):
+        return (1, 1 if v else 0)
+    if _builtins.isinstance(v, (_builtins.int, _builtins.float)):
+        return (0, v)
+    if _builtins.isinstance(v, _builtins.str):
+        return (2, v)
+    if _builtins.isinstance(v, _builtins.list):
+        return (3, _builtins.tuple(_sort_key_tuple(x) for x in v))
+    return (2, _builtins.str(v))
+
+
+async def _op_array_sort_by(args: dict) -> list:
+    items = args["items"]
+    keys = args["keys"]
+    idxs = _builtins.list(_builtins.range(_builtins.len(items)))
+    idxs.sort(key=lambda i: (_sort_key_tuple(keys[i]), i))
+    return [items[i] for i in idxs]
+
+
+async def _op_range(args: dict) -> list:
+    end = args.get("end")
+    start = args.get("start")
+    frm = 0 if end is None else (0 if start is None else start)
+    to = (0 if start is None else start) if end is None else end
+    n = _builtins.max(0, _builtins.int(to) - _builtins.int(frm))
+    if n > 100000:
+        raise ValueError("range exceeds maximum allowed")
+    return _builtins.list(_builtins.range(_builtins.int(frm), _builtins.int(frm) + n))
+
+
+async def _op_math_pow(args: dict) -> float:
+    return args["a"] ** args["b"]
+
+
 async def _op_type_of(args: dict) -> str:
     val = args.get("value")
     if val is None:
@@ -866,6 +921,10 @@ _OPS = {
     "keys": _op_object_keys,
     "objectEntries": _op_object_entries,
     "entries": _op_object_entries,
+    "objectValues": _op_object_values,
+    "values": _op_object_values,
+    "objectFromEntries": _op_object_from_entries,
+    "fromEntries": _op_object_from_entries,
     "typeOf": _op_type_of,
     "typeof": _op_type_of,
     "buildMultipartBody": _op_build_multipart_body,
@@ -897,6 +956,10 @@ _OPS = {
     "arrayIncludes": _op_array_includes,
     "indexBy": _op_index_by,
     "arrayConcat": _op_array_concat,
+    "arrayReverse": _op_array_reverse,
+    "reverse": _op_array_reverse,
+    "arraySortBy": _op_array_sort_by,
+    "range": _op_range,
     "arrayJoin": _op_array_join,
     "join": _op_array_join,
     "assert": _op_assert,
@@ -913,6 +976,7 @@ _OPS = {
     "mathAbs": _op_math_abs,
     "mathMin": _op_math_min,
     "mathMax": _op_math_max,
+    "mathPow": _op_math_pow,
     "timestamp": _op_timestamp,
     "randomBytes": _op_random_bytes,
     "httpRequest": _op_http_request,
@@ -943,8 +1007,17 @@ async def _map_async(arr, fn):
     return _builtins.list(await _asyncio.gather(*(fn(el) for el in arr)))
 
 
+async def _map_indexed_async(arr, fn):
+    return _builtins.list(await _asyncio.gather(*(fn(el, i) for i, el in _builtins.enumerate(arr))))
+
+
 async def _filter_async(arr, fn):
     results = await _asyncio.gather(*(fn(el) for el in arr))
+    return [el for el, keep in _builtins.zip(arr, results) if keep]
+
+
+async def _filter_indexed_async(arr, fn):
+    results = await _asyncio.gather(*(fn(el, i) for i, el in _builtins.enumerate(arr)))
     return [el for el, keep in _builtins.zip(arr, results) if keep]
 
 
@@ -1044,9 +1117,19 @@ const emitValue = (v: Value, fns: FnMap): string => {
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
       const param = fn.params[0].name;
+      const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
       const capKwargs = (v.captures ?? [])
         .map((c) => `${c.key}=${emitValue(c.value, fns)}`)
         .join(", ");
+      if (hasIdx) {
+        const idxParam = fn.params[1].name;
+        const kwargs = capKwargs
+          ? `${param}=${param}, ${idxParam}=${idxParam}, ${capKwargs}, _ctx=_ctx`
+          : `${param}=${param}, ${idxParam}=${idxParam}, _ctx=_ctx`;
+        return `await _map_indexed_async(${
+          emitValue(v.array, fns)
+        }, lambda ${param}, ${idxParam}: ${fnName}(${kwargs}))`;
+      }
       const kwargs = capKwargs
         ? `${param}=${param}, ${capKwargs}, _ctx=_ctx`
         : `${param}=${param}, _ctx=_ctx`;
@@ -1064,9 +1147,19 @@ const emitValue = (v: Value, fns: FnMap): string => {
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
       const param = fn.params[0].name;
+      const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
       const capKwargs = (v.captures ?? [])
         .map((c) => `${c.key}=${emitValue(c.value, fns)}`)
         .join(", ");
+      if (hasIdx) {
+        const idxParam = fn.params[1].name;
+        const kwargs = capKwargs
+          ? `${param}=${param}, ${idxParam}=${idxParam}, ${capKwargs}, _ctx=_ctx`
+          : `${param}=${param}, ${idxParam}=${idxParam}, _ctx=_ctx`;
+        return `await _filter_indexed_async(${
+          emitValue(v.array, fns)
+        }, lambda ${param}, ${idxParam}: ${fnName}(${kwargs}))`;
+      }
       const kwargs = capKwargs
         ? `${param}=${param}, ${capKwargs}, _ctx=_ctx`
         : `${param}=${param}, _ctx=_ctx`;

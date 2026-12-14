@@ -1140,15 +1140,20 @@ const analyzeValue = (
         analyzeValue(c.value, state, registry, fns, analyzing)
       );
       const candidates = resolveFnCandidates(value.fn, state, fns);
-      const positionalShapes = [
-        elementShapeOf(array.shape),
-        ...capAnalyses.map((c) => c.shape),
-      ];
-      const paramSizes = [array.size, ...capAnalyses.map((c) => c.size)];
+      const elemShape = elementShapeOf(array.shape);
+      const capShapes = capAnalyses.map((c) => c.shape);
+      const capSizes = capAnalyses.map((c) => c.size);
 
       const candResults = candidates.map((resolved) => {
         const fn = resolved.fn;
         const localFns = resolved.fns;
+        const hasIndex = fn.params.length - capAnalyses.length === 2;
+        const positionalShapes = hasIndex
+          ? [elemShape, emptyShape, ...capShapes]
+          : [elemShape, ...capShapes];
+        const paramSizes = hasIndex
+          ? [array.size, one, ...capSizes]
+          : [array.size, ...capSizes];
         const paramShapes = new Map<string, ValueShape>(
           fn.params.map((p, idx) => [
             p.name,
@@ -1218,17 +1223,22 @@ const analyzeValue = (
         analyzeValue(c.value, state, registry, fns, analyzing)
       );
       const candidates = resolveFnCandidates(value.fn, state, fns);
-      const positionalShapes = [
-        elementShapeOf(array.shape),
-        ...capAnalyses.map((c) => c.shape),
-      ];
-      // Scale inner element size with array.size so nested filter/map/reduce
-      // properly increases polynomial degree instead of collapsing to O(1).
-      const paramSizes = [array.size, ...capAnalyses.map((c) => c.size)];
+      const elemShape = elementShapeOf(array.shape);
+      const capShapes = capAnalyses.map((c) => c.shape);
+      const capSizes = capAnalyses.map((c) => c.size);
 
       const candResults = candidates.map((resolved) => {
         const fn = resolved.fn;
         const localFns = resolved.fns;
+        const hasIndex = fn.params.length - capAnalyses.length === 2;
+        const positionalShapes = hasIndex
+          ? [elemShape, emptyShape, ...capShapes]
+          : [elemShape, ...capShapes];
+        // Scale inner element size with array.size so nested filter/map/reduce
+        // properly increases polynomial degree instead of collapsing to O(1).
+        const paramSizes = hasIndex
+          ? [array.size, one, ...capSizes]
+          : [array.size, ...capSizes];
         const paramShapes = new Map<string, ValueShape>(
           fn.params.map((p, idx) => [
             p.name,
@@ -1577,10 +1587,37 @@ const opResultSize = (
       }
       return one;
     }
-    case "indexBy": {
+    case "indexBy":
+    case "arrayReverse":
+    case "reverse": {
       const arrArg = args.find((a) => a.key === "array");
       if (arrArg) {
         return analyzeValue(arrArg.value, state, registry, fns, analyzing).size;
+      }
+      return one;
+    }
+    case "arraySortBy": {
+      const itemsArg = args.find((a) => a.key === "items");
+      if (itemsArg) {
+        return analyzeValue(itemsArg.value, state, registry, fns, analyzing)
+          .size;
+      }
+      return one;
+    }
+    case "objectValues":
+    case "values": {
+      const objArg = args.find((a) => a.key === "obj");
+      if (objArg) {
+        return analyzeValue(objArg.value, state, registry, fns, analyzing).size;
+      }
+      return one;
+    }
+    case "objectFromEntries":
+    case "fromEntries": {
+      const entriesArg = args.find((a) => a.key === "entries");
+      if (entriesArg) {
+        return analyzeValue(entriesArg.value, state, registry, fns, analyzing)
+          .size;
       }
       return one;
     }
@@ -1625,6 +1662,13 @@ const opComplexity = (
     case "base64DecodedSize":
     case "stringIncludes":
     case "arrayIncludes":
+    case "arrayReverse":
+    case "reverse":
+    case "arraySortBy":
+    case "objectValues":
+    case "values":
+    case "objectFromEntries":
+    case "fromEntries":
     case "indexBy":
     case "stringRegex":
     case "stringRegexReplace":
@@ -1641,6 +1685,9 @@ const opComplexity = (
           "value",
           "s",
           "array",
+          "items",
+          "entries",
+          "obj",
           "parts",
           "haystack",
           "needle",
@@ -1821,6 +1868,41 @@ const analyzeCall = (
       size: resultSize,
       complexity: callComplexity,
     };
+  }
+
+  if (opName === "arrayReverse" || opName === "reverse") {
+    const arrAnalysis = argAnalysesByKey.get("array");
+    if (arrAnalysis) {
+      const outShape = emitted.size > 0
+        ? addExtraToShape(arrAnalysis.shape, emitted)
+        : arrAnalysis.shape;
+      return {
+        sources: collapseShape(outShape),
+        shape: outShape,
+        size: resultSize,
+        complexity: callComplexity,
+      };
+    }
+  }
+
+  if (opName === "arraySortBy") {
+    const itemsAnalysis = argAnalysesByKey.get("items");
+    const keysAnalysis = argAnalysesByKey.get("keys");
+    if (itemsAnalysis) {
+      const extra = unionSources(
+        state.trackImplicitPc ? (keysAnalysis?.sources ?? new Set()) : new Set(),
+        emitted,
+      );
+      const outShape = extra.size > 0
+        ? addExtraToShape(itemsAnalysis.shape, extra)
+        : itemsAnalysis.shape;
+      return {
+        sources: collapseShape(outShape),
+        shape: outShape,
+        size: resultSize,
+        complexity: callComplexity,
+      };
+    }
   }
 
   if (opName === "indexBy") {

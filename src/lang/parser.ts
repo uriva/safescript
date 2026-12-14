@@ -101,7 +101,7 @@ export const validateUserIdentifier = (
   ) {
     return;
   }
-  if (name.startsWith("_")) {
+  if (name.startsWith("_") && !(name === "_" && role === "parameter")) {
     throw new Error(
       `Invalid ${role} '${name}'${at}: identifiers starting with '_' are reserved`,
     );
@@ -368,6 +368,7 @@ const parseParams = (s: ParserState): readonly Param[] => {
   const seen = new Set<string>();
   while (peek(s).kind !== ")") {
     if (params.length > 0) expect(s, ",");
+    if (peek(s).kind === ")") break;
     const nameTok = expectIdent(s);
     const name = nameTok.value;
     validateUserIdentifier(name, "parameter", nameTok);
@@ -583,6 +584,37 @@ const parseMethodOrNamespaceCall = (
     };
   }
   if (
+    base.kind === "reference" && base.name === "Object" && field === "values"
+  ) {
+    const args = parseCallArgsList(s);
+    if (args.length !== 1) {
+      throw new Error(
+        `Object.values expects 1 argument, got ${args.length} at ${line}:${col}`,
+      );
+    }
+    return {
+      kind: "call",
+      op: "objectValues",
+      args: [{ key: "obj", value: args[0] }],
+    };
+  }
+  if (
+    base.kind === "reference" && base.name === "Object" &&
+    field === "fromEntries"
+  ) {
+    const args = parseCallArgsList(s);
+    if (args.length !== 1) {
+      throw new Error(
+        `Object.fromEntries expects 1 argument, got ${args.length} at ${line}:${col}`,
+      );
+    }
+    return {
+      kind: "call",
+      op: "objectFromEntries",
+      args: [{ key: "entries", value: args[0] }],
+    };
+  }
+  if (
     base.kind === "reference" && base.name === "Array" && field === "isArray"
   ) {
     const args = parseCallArgsList(s);
@@ -612,6 +644,7 @@ const parseMethodOrNamespaceCall = (
     const binaryMath: Record<string, string> = {
       min: "mathMin",
       max: "mathMax",
+      pow: "mathPow",
     };
     if (Object.hasOwn(unaryMath, field)) {
       const args = parseCallArgsList(s);
@@ -763,6 +796,14 @@ const parseMethodOrNamespaceCall = (
     ];
     if (args[0]) callArgs.push({ key: "delimiter", value: args[0] });
     return { kind: "call", op: "arrayJoin", args: callArgs };
+  }
+  if (field === "reverse") {
+    parseCallArgsList(s);
+    return {
+      kind: "call",
+      op: "arrayReverse",
+      args: [{ key: "array", value: base }],
+    };
   }
   if (field === "replace" || field === "replaceAll") {
     const args = parseCallArgsList(s);
@@ -918,6 +959,27 @@ const parseObjectLiteral = (s: ParserState): Value => {
       advance(s);
       flushFields();
       segments.push(parseExpr(s));
+      continue;
+    }
+    if (peek(s).kind === "[") {
+      hasSpread = true;
+      advance(s);
+      const keyExpr = parseExpr(s);
+      expect(s, "]");
+      expect(s, ":");
+      const valExpr = parseExpr(s);
+      flushFields();
+      segments.push({
+        kind: "call",
+        op: "objectFromEntries",
+        args: [{
+          key: "entries",
+          value: {
+            kind: "array",
+            elements: [{ kind: "array", elements: [keyExpr, valExpr] }],
+          },
+        }],
+      });
       continue;
     }
     const keyTok = peek(s);
@@ -1130,6 +1192,7 @@ const parseUserCallArgs = (
   const positional: Value[] = [parseExpr(s)];
   while (peek(s).kind === ",") {
     advance(s);
+    if (peek(s).kind === ")") break;
     positional.push(parseExpr(s));
   }
   expect(s, ")");
@@ -1155,6 +1218,7 @@ const parseNormalCallArgs = (
     let i = 1;
     while (peek(s).kind === ",") {
       advance(s);
+      if (peek(s).kind === ")") break;
       const nextV = parseExpr(s);
       args.push({ key: `__arg${i}`, value: nextV });
       i++;
@@ -1694,6 +1758,7 @@ const parsePrimary = (s: ParserState): Value => {
     const { fn, captures } = parseHofFnExpr(s);
     expect(s, ",");
     const array = parseExpr(s);
+    if (peek(s).kind === ",") advance(s);
     expect(s, ")");
     return captures ? { kind: tok.kind, fn, array, captures } : {
       kind: tok.kind,
@@ -1709,6 +1774,7 @@ const parsePrimary = (s: ParserState): Value => {
     const initial = parseExpr(s);
     expect(s, ",");
     const array = parseExpr(s);
+    if (peek(s).kind === ",") advance(s);
     expect(s, ")");
     return captures
       ? { kind: "reduce", fn, initial, array, captures }
@@ -1724,10 +1790,11 @@ const parsePrimary = (s: ParserState): Value => {
     }
     // Function call: either a user-declared function or a builtin op.
     if (peek(s).kind === "(") {
-      // Higher-order array sugar: some/every/find/flatMap(fn, array)
+      // Higher-order array sugar: some/every/find/flatMap/sortBy(fn, array)
       if (
         (tok.value === "some" || tok.value === "every" ||
-          tok.value === "find" || tok.value === "flatMap") &&
+          tok.value === "find" || tok.value === "flatMap" ||
+          tok.value === "sortBy") &&
         !s.userFns.has(tok.value) &&
         !s.locals.has(tok.value)
       ) {
@@ -1735,7 +1802,70 @@ const parsePrimary = (s: ParserState): Value => {
         const { fn, captures } = parseHofFnExpr(s);
         expect(s, ",");
         const array = parseExpr(s);
+        if (peek(s).kind === ",") advance(s);
         expect(s, ")");
+        if (tok.value === "sortBy") {
+          if (array.kind === "reference") {
+            const keys: Value = captures
+              ? { kind: "map", fn, array, captures }
+              : { kind: "map", fn, array };
+            return {
+              kind: "call",
+              op: "arraySortBy",
+              args: [
+                { key: "items", value: array },
+                { key: "keys", value: keys },
+              ],
+            };
+          }
+          const sortLambda = `__lambda_${s.lambdaCounter++}`;
+          const capList = captures ?? [];
+          const capNames = new Set(capList.map((c) => c.key));
+          const xsParam = (() => {
+            if (!capNames.has("xs")) return "xs";
+            let n = 0;
+            while (capNames.has(`xs${n}`)) n++;
+            return `xs${n}`;
+          })();
+          const xsRef: Value = { kind: "reference", name: xsParam };
+          const forwardedCaptures = capList.length > 0
+            ? capList.map((c) => ({
+              key: c.key,
+              value: { kind: "reference" as const, name: c.key },
+            }))
+            : undefined;
+          const keys: Value = forwardedCaptures
+            ? { kind: "map", fn, array: xsRef, captures: forwardedCaptures }
+            : { kind: "map", fn, array: xsRef };
+          s.lambdas.push({
+            name: sortLambda,
+            params: [
+              { name: xsParam, type: { kind: "primitive", name: "inferred" } },
+              ...capList.map((c) => ({
+                name: c.key,
+                type: { kind: "primitive" as const, name: "inferred" as const },
+              })),
+            ],
+            body: [],
+            returnValue: {
+              kind: "call",
+              op: "arraySortBy",
+              args: [
+                { key: "items", value: xsRef },
+                { key: "keys", value: keys },
+              ],
+            },
+            returnType: { kind: "primitive", name: "inferred" },
+          });
+          return {
+            kind: "user_call",
+            fn: sortLambda,
+            args: [
+              { key: xsParam, value: array },
+              ...capList.map((c) => ({ key: c.key, value: c.value })),
+            ],
+          };
+        }
         if (tok.value === "flatMap") {
           const mapped: Value = captures
             ? { kind: "map", fn, array, captures }
@@ -2075,20 +2205,39 @@ const parseStatement = (s: ParserState): Statement | null => {
       : null;
     const elseLocals = new Set(s.locals);
     const elseLocalLambdas = new Map(s.localLambdaFns);
-    s.locals = new Set([...thenLocals, ...elseLocals]);
-    const mergedLambdas = new Map<string, UserFnMeta>();
-    for (const [k, tMeta] of thenLocalLambdas) {
-      const eMeta = elseLocalLambdas.get(k);
-      if (
-        eMeta &&
-        tMeta.hasDefaults === eMeta.hasDefaults &&
-        tMeta.names.length === eMeta.names.length &&
-        tMeta.names.every((n, idx) => n === eMeta.names[idx])
-      ) {
-        mergedLambdas.set(k, tMeta);
+    const blockAlwaysReturns = (stmts: readonly Statement[]): boolean =>
+      stmts.some((st) =>
+        st.kind === "return" ||
+        (st.kind === "if_else" && st.else !== null &&
+          blockAlwaysReturns(st.then) && blockAlwaysReturns(st.else))
+      );
+    const thenReturns = blockAlwaysReturns(then);
+    const elseReturns = elseBody !== null && blockAlwaysReturns(elseBody);
+    if (thenReturns && !elseReturns) {
+      s.locals = elseLocals;
+      s.localLambdaFns = elseLocalLambdas;
+    } else if (!thenReturns && elseReturns) {
+      s.locals = thenLocals;
+      s.localLambdaFns = thenLocalLambdas;
+    } else if (thenReturns && elseReturns) {
+      s.locals = preLocals;
+      s.localLambdaFns = preLocalLambdas;
+    } else {
+      s.locals = new Set([...thenLocals, ...elseLocals]);
+      const mergedLambdas = new Map<string, UserFnMeta>();
+      for (const [k, tMeta] of thenLocalLambdas) {
+        const eMeta = elseLocalLambdas.get(k);
+        if (
+          eMeta &&
+          tMeta.hasDefaults === eMeta.hasDefaults &&
+          tMeta.names.length === eMeta.names.length &&
+          tMeta.names.every((n, idx) => n === eMeta.names[idx])
+        ) {
+          mergedLambdas.set(k, tMeta);
+        }
       }
+      s.localLambdaFns = mergedLambdas;
     }
-    s.localLambdaFns = mergedLambdas;
     return { kind: "if_else", condition, then, else: elseBody };
   }
   if (tok.kind === "map") {
@@ -3051,9 +3200,12 @@ const BUILTIN_POSITIONAL_FIELDS: Record<string, readonly string[]> = {
   timingSafeEqual: ["a", "b"],
   mathMin: ["a", "b"],
   mathMax: ["a", "b"],
+  mathPow: ["a", "b"],
+  range: ["start", "end"],
   pick: ["obj", "keys"],
   arrayAppend: ["array", "element"],
   arrayIncludes: ["array", "item"],
+  arraySortBy: ["items", "keys"],
   indexBy: ["array", "key"],
   arrayJoin: ["array", "delimiter"],
   join: ["array", "delimiter"],
@@ -3085,6 +3237,8 @@ const BUILTIN_SIGNATURES: Record<
     returnType: tArr(tStr),
   },
   keys: { params: { obj: tInf(), value: tInf() }, returnType: tArr(tStr) },
+  objectValues: { params: { obj: tInf() }, returnType: tArr(tInf()) },
+  values: { params: { obj: tInf() }, returnType: tArr(tInf()) },
   objectEntries: {
     params: { obj: tInf() },
     returnType: tArr(tArr(tInf())),
@@ -3092,6 +3246,14 @@ const BUILTIN_SIGNATURES: Record<
   entries: {
     params: { obj: tInf() },
     returnType: tArr(tArr(tInf())),
+  },
+  objectFromEntries: {
+    params: { entries: tArr(tInf()) },
+    returnType: tInf(),
+  },
+  fromEntries: {
+    params: { entries: tArr(tInf()) },
+    returnType: tInf(),
   },
   typeOf: { params: { value: tInf() }, returnType: tStr },
   typeof: { params: { value: tInf() }, returnType: tStr },
@@ -3260,6 +3422,14 @@ const BUILTIN_SIGNATURES: Record<
   mathAbs: { params: { value: tNum }, returnType: tNum },
   mathMin: { params: { a: tNum, b: tNum }, returnType: tNum },
   mathMax: { params: { a: tNum, b: tNum }, returnType: tNum },
+  mathPow: { params: { a: tNum, b: tNum }, returnType: tNum },
+  range: { params: { start: tNum, end: tNum }, returnType: tArr(tNum) },
+  arrayReverse: { params: { array: tArr(tInf()) }, returnType: tArr(tInf()) },
+  reverse: { params: { array: tArr(tInf()) }, returnType: tArr(tInf()) },
+  arraySortBy: {
+    params: { items: tArr(tInf()), keys: tArr(tInf()) },
+    returnType: tArr(tInf()),
+  },
   hmacSha256: {
     params: { key: tStr, data: tStr, encoding: tStr, keyEncoding: tStr },
     returnType: tObj([{ name: "signature", type: tStr }]),
@@ -3715,6 +3885,10 @@ const inferTypes = (program: Program): void => {
         const fnDef = findFn(expr.fn);
         if (fnDef && fnDef.params.length > 0) {
           unify(fnDef.params[0].type, elementType);
+          const capCount = expr.captures?.length ?? 0;
+          if (fnDef.params.length - capCount === 2) {
+            unify(fnDef.params[1].type, { kind: "primitive", name: "number" });
+          }
           if (expr.captures) {
             for (const cap of expr.captures) {
               const p = fnDef.params.find((param) => param.name === cap.key);
@@ -3742,6 +3916,10 @@ const inferTypes = (program: Program): void => {
         const fnDef = findFn(expr.fn);
         if (fnDef && fnDef.params.length > 0) {
           unify(fnDef.params[0].type, elementType);
+          const capCount = expr.captures?.length ?? 0;
+          if (fnDef.params.length - capCount === 2) {
+            unify(fnDef.params[1].type, { kind: "primitive", name: "number" });
+          }
           if (expr.captures) {
             for (const cap of expr.captures) {
               const p = fnDef.params.find((param) => param.name === cap.key);

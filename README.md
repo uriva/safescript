@@ -521,14 +521,14 @@ hash something that references itself.
 | `parseJson({ text })`                                    | Alias for `jsonParse`                         |
 | `jsonStringify({ value })`                               | Serialize value to JSON string primitive      |
 | `stringStringify({ value })`                             | Serialize value to { text } object            |
-| `len({ value })`                                         | Get length of string or array                 |
+| `len({ value })` / `length({ value })`                   | Get length of string or array                 |
 | `objectKeys({ obj })`                                    | Get array of object's property keys           |
 | `keys({ obj })`                                          | Alias for `objectKeys`                        |
 | `typeOf({ value })`                                      | Get runtime type of value                     |
 | `typeof({ value })`                                      | Alias for `typeOf`                            |
 | `buildMultipartBody({ fields?, files? })`                | Build raw multipart/form-data body & boundary |
 | `stringConcat({ parts })`                                | Concatenate an array of strings               |
-| `stringIncludes({ haystack, needle })`                   | Check if string includes substring            |
+| `stringIncludes({ haystack, needle })`                   | Check if string or array includes value       |
 | `stringReplace({ haystack, needle, replacement, all? })` | Replace substring matches                     |
 | `stringRegex({ text, pattern })`                         | Match regex pattern and return groups         |
 | `stringSplit({ text, delimiter })`                       | Split string by delimiter                     |
@@ -547,6 +547,8 @@ hash something that references itself.
 | `pick({ obj, keys })`                                    | Pick keys from an object                      |
 | `merge({ a, b })`                                        | Shallow merge objects                         |
 | `arrayAppend({ array, element })`                        | Append element to array                       |
+| `arrayIncludes({ array, item })`                         | Check if array includes item                  |
+| `indexBy({ array, key })`                                | Index array of objects by key field (O(1) lookup) |
 | `arrayConcat({ parts })`                                 | Concatenate array segments                    |
 | `arrayJoin({ array, delimiter? })` / `join(...)`         | Join array elements into string               |
 | `doc({ target?, text })`                                 | Attach module or function markdown doc        |

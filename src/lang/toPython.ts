@@ -283,9 +283,27 @@ async def _op_string_concat(args: dict) -> dict:
 
 
 async def _op_string_includes(args: dict) -> dict:
-    haystack = args.get("haystack") or args.get("text") or args.get("value") or args.get("s") or ""
-    needle = args.get("needle") or args.get("search") or args.get("substring") or ""
-    return {"result": needle in haystack}
+    target = args.get("array")
+    if target is None:
+        target = args.get("haystack")
+    if target is None:
+        target = args.get("text")
+    if target is None:
+        target = args.get("value")
+    if target is None:
+        target = args.get("s")
+    if target is None:
+        target = ""
+    needle = args.get("needle")
+    if needle is None:
+        needle = args.get("item")
+    if needle is None:
+        needle = args.get("search")
+    if needle is None:
+        needle = args.get("substring")
+    if _builtins.isinstance(target, _builtins.list):
+        return {"result": _builtins.any(el == needle and _builtins.type(el) is _builtins.type(needle) if _builtins.isinstance(el, _builtins.bool) or _builtins.isinstance(needle, _builtins.bool) else el == needle for el in target)}
+    return {"result": ("" if needle is None else _builtins.str(needle)) in _builtins.str(target)}
 
 
 async def _op_string_replace(args: dict) -> dict:
@@ -401,6 +419,37 @@ async def _op_merge(args: dict) -> dict:
 
 async def _op_array_append(args: dict) -> dict:
     return {"array": [*args["array"], args["element"]]}
+
+
+async def _op_array_includes(args: dict) -> bool:
+    item = args.get("item")
+    return _builtins.any(
+        el == item and _builtins.type(el) is _builtins.type(item)
+        if _builtins.isinstance(el, _builtins.bool) or _builtins.isinstance(item, _builtins.bool)
+        else el == item
+        for el in args["array"]
+    )
+
+
+async def _op_index_by(args: dict) -> dict:
+    key = args["key"]
+    if _is_forbidden_key(key):
+        raise PermissionError(f"Forbidden property access: '{key}'")
+    arr = args["array"]
+    if _builtins.len(arr) > 100000:
+        raise ValueError("Array length exceeds maximum allowed (100000)")
+    out = {}
+    for item in arr:
+        if _builtins.isinstance(item, _builtins.dict) and key in item:
+            raw = item[key]
+            if _builtins.isinstance(raw, _builtins.bool):
+                k = "true" if raw else "false"
+                out[k] = item
+            elif _builtins.isinstance(raw, (_builtins.str, _builtins.int, _builtins.float)):
+                k = _builtins.str(raw)
+                if not _is_forbidden_key(k):
+                    out[k] = item
+    return out
 
 
 async def _op_array_concat(args: dict) -> list:
@@ -648,6 +697,7 @@ _OPS = {
     "jsonStringify": _op_json_stringify,
     "stringStringify": _op_string_stringify,
     "len": _op_len,
+    "length": _op_len,
     "objectKeys": _op_object_keys,
     "keys": _op_object_keys,
     "typeOf": _op_type_of,
@@ -674,6 +724,8 @@ _OPS = {
     "pick": _op_pick,
     "merge": _op_merge,
     "arrayAppend": _op_array_append,
+    "arrayIncludes": _op_array_includes,
+    "indexBy": _op_index_by,
     "arrayConcat": _op_array_concat,
     "arrayJoin": _op_array_join,
     "join": _op_array_join,

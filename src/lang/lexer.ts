@@ -72,8 +72,11 @@ const isWhitespace = (ch: string): boolean =>
 
 const isDigit = (ch: string): boolean => ch >= "0" && ch <= "9";
 
-const isIdentStart = (ch: string): boolean =>
+const isTagStart = (ch: string): boolean =>
   (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_";
+
+const isIdentStart = (ch: string): boolean =>
+  isTagStart(ch) || ch === "$";
 
 const isIdentChar = (ch: string): boolean => isIdentStart(ch) || isDigit(ch);
 
@@ -391,7 +394,7 @@ export const tokenize = (source: string): readonly Token[] => {
         continue;
       }
 
-      if (ch === "<" && isIdentStart(peekAt(1))) {
+      if (ch === "<" && isTagStart(peekAt(1))) {
         tokens.push(tok("tag_open", "<", startLine, startCol));
         modeStack.push({
           kind: "ui_tag",
@@ -424,7 +427,7 @@ export const tokenize = (source: string): readonly Token[] => {
         if (c === "{") break;
         if (
           c === "<" &&
-          (peekAt(1) === "/" || peekAt(1) === ">" || isIdentStart(peekAt(1)))
+          (peekAt(1) === "/" || peekAt(1) === ">" || isTagStart(peekAt(1)))
         ) {
           break;
         }
@@ -459,7 +462,7 @@ export const tokenize = (source: string): readonly Token[] => {
       }
 
       if (top.pendingTagName) {
-        if (!isIdentStart(ch)) {
+        if (!isTagStart(ch)) {
           throw new Error(
             `Expected UI tag name at ${startLine}:${startCol}, got '${ch}'`,
           );
@@ -564,7 +567,7 @@ export const tokenize = (source: string): readonly Token[] => {
     } else if (
       ch === "<" &&
       canStartPrimaryExpr(tokens[tokens.length - 1]) &&
-      isIdentStart(peekAt(1))
+      isTagStart(peekAt(1))
     ) {
       tokens.push(tok("tag_open", "<", startLine, startCol));
       modeStack.push({

@@ -3613,3 +3613,176 @@ Deno.test("interpret - custom maxSteps option overrides default step budget", as
     2470,
   );
 });
+
+Deno.test("lang - length() alias, unknown unary op error, and $-prefixed keys/fields", async () => {
+  const prog = parseSource(`
+    main = (data) => {
+      q = { $users: {}, "$meta": 1 }
+      users = data.$users
+      return {
+        nLen: len(users),
+        nLength: length(users),
+        sLength: length("hello"),
+        dotLen: users.length,
+        hasDollarKey: keys(q).includes("$users")
+      }
+    }
+  `);
+  assertEquals(
+    await interpret(
+      prog,
+      "main",
+      { data: { $users: [{ id: "u1" }, { id: "u2" }] } },
+      dummyCtx,
+      builtinRegistry,
+    ),
+    {
+      nLen: 2,
+      nLength: 2,
+      sLength: 5,
+      dotLen: 2,
+      hasDollarKey: true,
+    },
+  );
+  assertThrows(
+    () => parseSource(`f = () => { return unknownOp(1) }`),
+    Error,
+    "Unknown op or function 'unknownOp'",
+  );
+  assertThrows(
+    () => parseSource(`f = () => { $x = 1\n return $x }`),
+    Error,
+    "identifiers containing '$'",
+  );
+});
+
+Deno.test("lang - arrayIncludes, arr.includes(), and indexBy enable O(N+M) joins with taint preservation", async () => {
+  const users = Array.from({ length: 200 }, (_, i) => ({
+    id: `u_${i}`,
+    email: `u${i}@example.com`,
+  }));
+  const accounts = Array.from({ length: 200 }, (_, i) => ({
+    id: `a_${i}`,
+    billingUser: i % 2 === 0 ? `u_${i}` : "missing",
+  }));
+  const prog = parseSource(`
+    main = (users, accounts) => {
+      byId = indexBy(users, "id")
+      ids = map((u) => u.id, users)
+      matchedByIndex = filter((a) => byId[a.billingUser] != null, accounts)
+      matchedByIncludes = filter((a) => ids.includes(a.billingUser), accounts)
+      matchedByOp = filter((a) => arrayIncludes(ids, a.billingUser), accounts)
+      return {
+        byIndex: length(matchedByIndex),
+        byIncludes: length(matchedByIncludes),
+        byOp: length(matchedByOp),
+        sampleEmail: byId["u_4"].email
+      }
+    }
+  `);
+  // Completes well within default 100_000 step budget (vs O(N*M) nested filter blowing past 100_000)
+  const result = await interpret(
+    prog,
+    "main",
+    { users, accounts },
+    dummyCtx,
+    builtinRegistry,
+  );
+  assertEquals(result, {
+    byIndex: 100,
+    byIncludes: 100,
+    byOp: 100,
+    sampleEmail: "u4@example.com",
+  });
+
+  // Verify indexBy blocks prototype-pollution keys and preserves taint
+  await assertRejects(
+    () =>
+      interpret(
+        parseSource(`f = (xs) => indexBy(xs, "__proto__")`),
+        "f",
+        { xs: [{ id: "1" }] },
+        dummyCtx,
+        builtinRegistry,
+      ),
+    Error,
+    "Forbidden property access",
+  );
+  const sig = computeSignature(
+    parseSource(`
+      f = (secretRows, k: string) => {
+        idx = indexBy(secretRows, k)
+        return idx["a"]
+      }
+    `),
+    "f",
+    builtinRegistry,
+  );
+  assertEquals(sig.dataFlow.get("return")?.has("param:secretRows"), true);
+  assertEquals(sig.dataFlow.get("return")?.has("param:k"), true);
+});
+
+Deno.test("signature - multi-host secret policy allows independent fetches before status branch or assert()", () => {
+  const hostsBySecret = new Map<string, ReadonlySet<string>>([
+    ["STRIPE_KEY", new Set(["api.stripe.com"])],
+    ["DB_TOKEN", new Set(["api.db.example.com"])],
+  ]);
+  const paramToSecret = new Map<string, string>([
+    ["stripe", "STRIPE_KEY"],
+    ["dbToken", "DB_TOKEN"],
+  ]);
+
+  // Pattern 1: fetch both hosts before branching on status
+  const parallelFetchProg = parseSource(`
+    main = (stripe: string, dbToken: string) => {
+      sres = httpRequest({ url: "https://api.stripe.com/v1/customers/c1", headers: { Authorization: \`Bearer \${stripe}\` } })
+      dres = httpRequest({ url: "https://api.db.example.com/query", headers: { Authorization: \`Bearer \${dbToken}\` } })
+      if (sres.status != 200) { return { error: sres.status } }
+      if (dres.status != 200) { return { error: dres.status } }
+      return { s: jsonParse(sres.body), d: jsonParse(dres.body) }
+    }
+  `);
+  assertEquals(
+    checkSignatureAgainstPolicy(
+      computeSignature(parallelFetchProg, "main", builtinRegistry),
+      paramToSecret,
+      hostsBySecret,
+    ),
+    [],
+  );
+
+  // Pattern 2: guard with assert() instead of if/return
+  const assertGuardProg = parseSource(`
+    main = (stripe: string, dbToken: string) => {
+      sres = httpRequest({ url: "https://api.stripe.com/v1/customers/c1", headers: { Authorization: \`Bearer \${stripe}\` } })
+      assert({ condition: sres.status == 200, message: "stripe failed" })
+      dres = httpRequest({ url: "https://api.db.example.com/query", headers: { Authorization: \`Bearer \${dbToken}\` } })
+      return { s: jsonParse(sres.body), d: jsonParse(dres.body) }
+    }
+  `);
+  assertEquals(
+    checkSignatureAgainstPolicy(
+      computeSignature(assertGuardProg, "main", builtinRegistry),
+      paramToSecret,
+      hostsBySecret,
+    ),
+    [],
+  );
+
+  // Security boundary preserved: if/return on tainted response between hosts still rejects
+  const taintedBranchProg = parseSource(`
+    main = (stripe: string, dbToken: string) => {
+      sres = httpRequest({ url: "https://api.stripe.com/v1/customers/c1", headers: { Authorization: \`Bearer \${stripe}\` } })
+      if (sres.status != 200) { return { error: sres.status } }
+      dres = httpRequest({ url: "https://api.db.example.com/query", headers: { Authorization: \`Bearer \${dbToken}\` } })
+      return { d: jsonParse(dres.body) }
+    }
+  `);
+  const violations = checkSignatureAgainstPolicy(
+    computeSignature(taintedBranchProg, "main", builtinRegistry),
+    paramToSecret,
+    hostsBySecret,
+  );
+  assertEquals(violations.length, 1);
+  assertEquals(violations[0].kind, "hosts");
+});

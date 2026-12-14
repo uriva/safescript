@@ -68,7 +68,9 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
 ## 3. Expressions, Strings, Spread & Iteration
 
 - **Literals:** `"double"`, `'single'`, `` `template ${expr}` ``, `42`, `3.14`,
-  `true`, `false`, `null`, `undefined`, `[1, 2]`, `{ a: 1, shorthand }`.
+  `true`, `false`, `null`, `undefined`, `[1, 2]`, `{ a: 1, "$users": {}, $users: {}, shorthand }`.
+  (Special object keys like `"$users"` or `"Content-Type"` can be quoted or use
+  `$name` in object literals and `obj.$users` / `obj["$users"]` for access.)
 - **String interpolation & `+`:**
   - Template literals `` `/users/${userId}?page=${page}` `` safely coerce
     strings, numbers, booleans, and nullish values (and throw `TypeError` on
@@ -88,7 +90,8 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
     `s.split(delim)`, `s.includes(sub)`, `s.toLowerCase()`, `s.toUpperCase()`,
     `s.trim()`, `s.startsWith(p)`, `s.endsWith(s)`, `s.replace(a, b)`,
     `s.replaceAll(a, b)`
-  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`
+  - Array methods: `arr.slice(start, end?)`, `arr.join(delim?)`,
+    `arr.includes(item)`
   - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`
 - **Iteration (`map`, `filter`, `reduce`):**
   - `map(fn, array)` — parallel 1-arg transform (`(el) => ...`)
@@ -118,7 +121,12 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `{ status: 0, body: "REQUEST_TIMEOUT: ..." }` — always check
   `if (res.status != 200) { return { error: res.status, body: res.body } }`
   before calling `jsonParse(res.body)` so timeouts and 5xx pages return
-  structured diagnostics.)
+  structured diagnostics. **Multi-host scripts with different secrets:** an
+  `if (resA.status != 200) { return ... }` branch control-flow-taints all later
+  statements with `resA`'s secret, blocking subsequent `httpRequest` calls to a
+  different host. Either issue independent `httpRequest` calls to all hosts
+  *before* branching on status codes and join the parsed results in memory, or
+  guard with `assert({ condition: resA.status == 200, message: "..." })`.)
 - `assert` **(unary `condition`)**: `assert(x == 42)` or
   `assert({ condition: x == 42, message: "bad x" })` → `{ ok: true }`.
 - `doc`: `doc({ text: "Module docs" })` or
@@ -135,7 +143,7 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `"string" | "number" | "boolean" | "array" | "object" | "null" | "undefined"`.
 - `toString` **(unary `value`)**: converts primitive/nullish value to `string`
   (throws on object/array).
-- `len` **(unary `value`)**: `len(arrOrStr)` → `number`.
+- `len` / `length` **(unary `value`)**: `len(arrOrStr)` or `length(arrOrStr)` → `number` (or `x.length`).
 - `objectKeys` / `keys` **(unary `obj`)**: `keys(obj)` → `string[]`.
 - `merge`: `merge({ a: obj1, b: obj2 })` → `{ result: object }` (prefer
   `{ ...obj1, ...obj2 }`).
@@ -177,6 +185,11 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   → `{ body: string, boundary: string }`.
 - `arrayAppend` **(pos `array, element`)**: `arrayAppend(arr, item)` →
   `{ array: any[] }` (prefer `[...arr, item]`).
+- `arrayIncludes` **(pos `array, item`)**: `arrayIncludes(arr, item)` or
+  `arr.includes(item)` → `boolean`.
+- `indexBy` **(pos `array, key`)**: `indexBy(rows, "id")` → `{ [id]: row }`
+  (builds an O(1) lookup map in one step — use this instead of nested
+  `map`/`filter` loops to join two arrays without hitting the step budget).
 - `arrayConcat` **(unary `parts`)**: `arrayConcat([arr1, arr2])` → `any[]`
   (prefer `[...arr1, ...arr2]`).
 - `arrayJoin` / `join` **(unary `array`, pos `array, delimiter?`)**:

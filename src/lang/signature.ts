@@ -1552,6 +1552,13 @@ const opResultSize = (
       }
       return one;
     }
+    case "indexBy": {
+      const arrArg = args.find((a) => a.key === "array");
+      if (arrArg) {
+        return analyzeValue(arrArg.value, state, registry, fns, analyzing).size;
+      }
+      return one;
+    }
     case "buildMultipartBody": {
       const fieldsArg = args.find((a) => a.key === "fields");
       const filesArg = args.find((a) => a.key === "files");
@@ -1587,6 +1594,8 @@ const opComplexity = (
     case "base64urlEncode":
     case "base64urlDecode":
     case "stringIncludes":
+    case "arrayIncludes":
+    case "indexBy":
     case "stringRegex":
     case "stringSplit":
     case "split":
@@ -1766,6 +1775,26 @@ const analyzeCall = (
       size: resultSize,
       complexity: callComplexity,
     };
+  }
+
+  if (opName === "indexBy") {
+    const arrAnalysis = argAnalysesByKey.get("array");
+    const keyAnalysis = argAnalysesByKey.get("key");
+    if (arrAnalysis) {
+      const elemShape = elementShapeOf(arrAnalysis.shape);
+      const mapShape: ValueShape = {
+        kind: "object",
+        fields: new Map(),
+        fallback: elemShape,
+        extra: unionSources(keyAnalysis?.sources ?? new Set(), emitted),
+      };
+      return {
+        sources: collapseShape(mapShape),
+        shape: mapShape,
+        size: resultSize,
+        complexity: callComplexity,
+      };
+    }
   }
 
   if (opName === "pick") {

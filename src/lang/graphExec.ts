@@ -454,10 +454,12 @@ const evalOp = async (
       Promise.resolve(init),
     );
   }
-  if (node.label === "len") {
+  if (node.label === "len" || node.label === "length") {
     const valArg = node.args.find((a) => a.key === "value") ?? node.args[0];
-    if (!valArg) return 0;
-    const val = await evalNode(valArg.value, dag, cache, env, registry, exec);
+    const val = valArg
+      ? await evalNode(valArg.value, dag, cache, env, registry, exec)
+      : (node.staticArgs.find((a) => a.key === "value") ?? node.staticArgs[0])
+        ?.value;
     return Array.isArray(val) || typeof val === "string" ? val.length : 0;
   }
   const entry = registry.get(node.label);

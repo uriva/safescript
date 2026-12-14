@@ -104,6 +104,11 @@ export const validateUserIdentifier = (
       `Invalid ${role} '${name}'${at}: identifiers starting with '_' are reserved`,
     );
   }
+  if (name.includes("$")) {
+    throw new Error(
+      `Invalid ${role} '${name}'${at}: identifiers containing '$' are only permitted as object keys or property names`,
+    );
+  }
   if (RESERVED_IDENTIFIERS.has(name)) {
     throw new Error(
       `Invalid ${role} '${name}'${at}: '${name}' is a reserved identifier`,
@@ -1402,6 +1407,27 @@ const parseTagElement = (s: ParserState): Value =>
     return { kind: "object", fields: topFields };
   });
 
+const rejectUnsupportedUnaryCall = (tok: Token): never => {
+  if (tok.value === "for" || tok.value === "while") {
+    throw new Error(
+      `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.`,
+    );
+  }
+  if (tok.value === "fetch") {
+    throw new Error(
+      `Safescript does not support 'fetch' at ${tok.line}:${tok.col}. Use the built-in 'httpRequest' op instead (e.g. httpRequest("https://...") or httpRequest({ url: "...", headers: { ... } })). Check syntax reference: safescript/safescript-language-reference.`,
+    );
+  }
+  if (Object.hasOwn(BUILTIN_SIGNATURES, tok.value)) {
+    throw new Error(
+      `Op '${tok.value}' does not support unary call syntax at ${tok.line}:${tok.col}`,
+    );
+  }
+  throw new Error(
+    `Unknown op or function '${tok.value}' at ${tok.line}:${tok.col}. Check syntax reference: safescript/safescript-language-reference.`,
+  );
+};
+
 const parsePrimary = (s: ParserState): Value => {
   if (isArrowFunctionStart(s)) {
     return parseLambda(s);
@@ -1676,22 +1702,8 @@ const parsePrimary = (s: ParserState): Value => {
         return call;
       }
       // unary call sugar: op(expr) → op({ field: expr })
-      const fieldName = s.unaryFields.get(tok.value);
-      if (!fieldName) {
-        if (tok.value === "for" || tok.value === "while") {
-          throw new Error(
-            `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.`,
-          );
-        }
-        if (tok.value === "fetch") {
-          throw new Error(
-            `Safescript does not support 'fetch' at ${tok.line}:${tok.col}. Use the built-in 'httpRequest' op instead (e.g. httpRequest("https://...") or httpRequest({ url: "...", headers: { ... } })). Check syntax reference: safescript/safescript-language-reference.`,
-          );
-        }
-        throw new Error(
-          `Op '${tok.value}' does not support unary call syntax at ${tok.line}:${tok.col}`,
-        );
-      }
+      const fieldName = s.unaryFields.get(tok.value) ??
+        rejectUnsupportedUnaryCall(tok);
       const value = parseExpr(s);
       expect(s, ")");
       return { kind: "call", op: tok.value, args: [{ key: fieldName, value }] };
@@ -1868,22 +1880,8 @@ const parseStatement = (s: ParserState): Statement | null => {
       return { kind: "void_call", call: { op: name.value, args: [] } };
     }
     // unary call sugar: op(expr) → op({ field: expr })
-    const fieldName = s.unaryFields.get(name.value);
-    if (!fieldName) {
-      if (name.value === "for" || name.value === "while") {
-        throw new Error(
-          `Safescript does not support '${name.value}' loops at ${name.line}:${name.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.`,
-        );
-      }
-      if (name.value === "fetch") {
-        throw new Error(
-          `Safescript does not support 'fetch' at ${name.line}:${name.col}. Use the built-in 'httpRequest' op instead (e.g. httpRequest("https://...") or httpRequest({ url: "...", headers: { ... } })). Check syntax reference: safescript/safescript-language-reference.`,
-        );
-      }
-      throw new Error(
-        `Op '${name.value}' does not support unary call syntax at ${name.line}:${name.col}`,
-      );
-    }
+    const fieldName = s.unaryFields.get(name.value) ??
+      rejectUnsupportedUnaryCall(name);
     const value = parseExpr(s);
     expect(s, ")");
     return {
@@ -2565,6 +2563,8 @@ const BUILTIN_POSITIONAL_FIELDS: Record<string, readonly string[]> = {
   stringRegex: ["text", "pattern"],
   pick: ["obj", "keys"],
   arrayAppend: ["array", "element"],
+  arrayIncludes: ["array", "item"],
+  indexBy: ["array", "key"],
   arrayJoin: ["array", "delimiter"],
   join: ["array", "delimiter"],
 };
@@ -2581,6 +2581,7 @@ const BUILTIN_SIGNATURES: Record<
     returnType: tObj([{ name: "text", type: tStr }]),
   },
   len: { params: { value: tInf() }, returnType: tNum },
+  length: { params: { value: tInf() }, returnType: tNum },
   objectKeys: {
     params: { obj: tInf(), value: tInf() },
     returnType: tArr(tStr),
@@ -2595,12 +2596,14 @@ const BUILTIN_SIGNATURES: Record<
   stringConcat: { params: { parts: tArr(tStr) }, returnType: tStr },
   stringIncludes: {
     params: {
-      haystack: tStr,
+      haystack: tInf(),
+      array: tArr(tInf()),
       text: tStr,
-      value: tStr,
+      value: tInf(),
       s: tStr,
-      needle: tStr,
-      search: tStr,
+      needle: tInf(),
+      item: tInf(),
+      search: tInf(),
       substring: tStr,
     },
     returnType: tBool,
@@ -2663,6 +2666,14 @@ const BUILTIN_SIGNATURES: Record<
   arrayAppend: {
     params: { array: tArr(tInf()), element: tInf() },
     returnType: tArr(tInf()),
+  },
+  arrayIncludes: {
+    params: { array: tArr(tInf()), item: tInf() },
+    returnType: tBool,
+  },
+  indexBy: {
+    params: { array: tArr(tInf()), key: tStr },
+    returnType: tInf(),
   },
   arrayConcat: {
     params: { parts: tArr(tArr(tInf())) },

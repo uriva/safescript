@@ -960,3 +960,45 @@ Deno.test("toTypescript exec - stringRegex allows (?:abc)+ and (?<word>abc)+ whi
   );
   assertEquals(rejected, true);
 });
+
+Deno.test("toTypescript & toPython - length(), $-keys, arr.includes(), arrayIncludes(), indexBy()", async () => {
+  const source = `
+    main = (data) => {
+      q = { $users: {} }
+      users = data.$users
+      byId = indexBy(users, "id")
+      ids = map((u) => u.id, users)
+      return {
+        n: length(users),
+        hasU1: ids.includes("u1"),
+        hasU2: arrayIncludes(ids, "u2"),
+        hasU9: ids.includes("u9"),
+        hasQKey: keys(q).includes("$users"),
+        name: byId["u2"].name
+      }
+    }
+  `;
+  const input = {
+    data: {
+      $users: [
+        { id: "u1", name: "Alice" },
+        { id: "u2", name: "Bob" },
+      ],
+    },
+  };
+  const expected = {
+    n: 2,
+    hasU1: true,
+    hasU2: true,
+    hasU9: false,
+    hasQKey: true,
+    name: "Bob",
+  };
+  assertEquals(await runTranspiled(source, "main", input), expected);
+
+  const prog = parseSource(source);
+  const py = toPython(prog);
+  assertStringIncludes(py, "_op_index_by");
+  assertStringIncludes(py, "_op_array_includes");
+  assertStringIncludes(py, '"length": _op_len');
+});

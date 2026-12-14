@@ -396,22 +396,84 @@ export const stringConcat = op({
 
 export const stringIncludes = op({
   input: z.object({
-    haystack: z.string().optional(),
+    haystack: z.unknown().optional(),
+    array: z.array(z.unknown()).optional(),
     text: z.string().optional(),
-    value: z.string().optional(),
+    value: z.unknown().optional(),
     s: z.string().optional(),
-    needle: z.string().optional(),
-    search: z.string().optional(),
+    needle: z.unknown().optional(),
+    item: z.unknown().optional(),
+    search: z.unknown().optional(),
     substring: z.string().optional(),
   }),
   output: z.object({ result: z.boolean() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ haystack, text, value, s, needle, search, substring }) => ({
-    result: (haystack ?? text ?? value ?? s ?? "").includes(
-      needle ?? search ?? substring ?? "",
-    ),
+  run: async (
+    { haystack, array, text, value, s, needle, item, search, substring },
+  ) => {
+    const target = array ?? haystack ?? text ?? value ?? s ?? "";
+    const targetNeedle = needle ?? item ?? search ?? substring;
+    if (Array.isArray(target)) {
+      return { result: target.includes(targetNeedle) };
+    }
+    return {
+      result: String(target).includes(
+        targetNeedle === undefined ? "" : String(targetNeedle),
+      ),
+    };
+  },
+});
+
+export const arrayIncludes = op({
+  input: z.object({
+    array: z.array(z.unknown()),
+    item: z.unknown(),
   }),
+  output: z.boolean(),
+  tags: ["pure"],
+  resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
+  run: async ({ array, item }) => array.includes(item),
+});
+
+export const indexBy = op({
+  input: z.object({
+    array: z.array(z.unknown()),
+    key: z.string(),
+  }),
+  output: z.record(z.unknown()),
+  tags: ["pure"],
+  resources: { memoryBytes: 4096, runtimeMs: 2, diskBytes: 0 },
+  run: async ({ array, key }) => {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+      throw new Error(`Forbidden property access: '${key}'`);
+    }
+    if (array.length > MAX_ARRAY_LENGTH) {
+      throw new Error(
+        `Array length exceeds maximum allowed (${MAX_ARRAY_LENGTH})`,
+      );
+    }
+    const out: Record<string, unknown> = {};
+    for (const item of array) {
+      if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>;
+        if (Object.hasOwn(rec, key)) {
+          const rawKey = rec[key];
+          if (
+            typeof rawKey === "string" ||
+            typeof rawKey === "number" ||
+            typeof rawKey === "boolean"
+          ) {
+            const k = String(rawKey);
+            if (!FORBIDDEN_OBJECT_KEYS.has(k)) {
+              defineSafeProp(out, k, item);
+            }
+          }
+        }
+      }
+    }
+    return out;
+  },
 });
 
 export const stringReplace = op({

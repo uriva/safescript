@@ -17,11 +17,13 @@ export { emptyManifest } from "./src/types.ts";
 export {
   arrayAppend,
   arrayConcat,
+  arrayIncludes,
   arrayJoin,
   base64urlDecode,
   base64urlEncode,
   buildMultipartBody,
   doc,
+  indexBy,
   jsonParse,
   jsonStringify,
   merge,

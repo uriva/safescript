@@ -5,11 +5,11 @@ import { Download, Play } from "lucide-react";
 
 const CHAPTERS = [
   { num: "01", label: "The question", time: 0.0 },
-  { num: "02", label: "25-35% smaller", time: 5.1 },
-  { num: "03", label: "Flatter code", time: 11.7 },
-  { num: "04", label: "DI without ctx", time: 19.3 },
-  { num: "05", label: "Startup proofs", time: 25.9 },
-  { num: "06", label: "Cached tests", time: 33.0 },
+  { num: "02", label: "25-35% smaller", time: 13.33 },
+  { num: "03", label: "Flatter code", time: 25.97 },
+  { num: "04", label: "DI without ctx", time: 39.5 },
+  { num: "05", label: "Startup proofs", time: 54.73 },
+  { num: "06", label: "Cached tests", time: 68.6 },
 ] as const;
 
 export const ExplainerVideo = () => {
@@ -53,7 +53,7 @@ export const ExplainerVideo = () => {
           </div>
           <div className="flex items-center gap-3">
             <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-500 uppercase">
-              45s · 1080p
+              1:27 · 1080p · voiceover
             </span>
             <a
               href="/explainer.mp4"
@@ -89,7 +89,7 @@ export const ExplainerVideo = () => {
             >
               <span className="inline-flex items-center gap-3 border border-emerald-500/70 bg-[#15171c]/90 px-6 py-3.5 font-mono text-sm font-semibold text-foreground shadow-xl transition-transform group-hover:scale-[1.03] group-hover:border-emerald-400">
                 <Play className="size-4 fill-emerald-500 text-emerald-500" />
-                Play explainer (0:45)
+                Play explainer (1:27)
               </span>
             </button>
           )}

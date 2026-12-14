@@ -1,6 +1,7 @@
 import { Easing, interpolate, spring } from "remotion";
 import { loadFont as loadJetBrainsMono } from "@remotion/google-fonts/JetBrainsMono";
 import { loadFont as loadDMSans } from "@remotion/google-fonts/DMSans";
+import voTimings from "./vo-timings.json";
 
 const monoFont = loadJetBrainsMono("normal", {
   weights: ["400", "500", "600", "700"],
@@ -52,18 +53,17 @@ export const WIDTH = 1920;
 export const HEIGHT = 1080;
 
 export const SCENE_DURATIONS = {
-  question: 165,
-  results: 210,
-  flatterCode: 240,
-  effectsDi: 210,
-  staticProofs: 225,
-  cachedTests: 195,
-  endCard: 180,
+  question: voTimings.scenes.question.durationInFrames,
+  results: voTimings.scenes.results.durationInFrames,
+  flatterCode: voTimings.scenes.flatterCode.durationInFrames,
+  effectsDi: voTimings.scenes.effectsDi.durationInFrames,
+  staticProofs: voTimings.scenes.staticProofs.durationInFrames,
+  cachedTests: voTimings.scenes.cachedTests.durationInFrames,
+  endCard: voTimings.scenes.endCard.durationInFrames,
 } as const;
 
-export const TOTAL_DURATION =
-  Object.values(SCENE_DURATIONS).reduce((a, b) => a + b, 0) -
-  6 * TRANSITION_FRAMES;
+export const VO_TIMINGS = voTimings;
+export const TOTAL_DURATION = voTimings.totalFrames;
 
 export const smoothProgress = (
   frame: number,

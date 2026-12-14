@@ -1,0 +1,66 @@
+{
+  "voice": "en-US-AndrewMultilingualNeural",
+  "rate": "+12%",
+  "fps": 30,
+  "transitionFrames": 12,
+  "totalFrames": 2624,
+  "totalSec": 87.47,
+  "scenes": {
+    "question": {
+      "file": "vo/01-question.mp3",
+      "durationSec": 12.408,
+      "startFrame": 0,
+      "startSec": 0.0,
+      "durationInFrames": 412,
+      "leadInFrames": 9
+    },
+    "results": {
+      "file": "vo/02-results.mp3",
+      "durationSec": 11.712,
+      "startFrame": 400,
+      "startSec": 13.33,
+      "durationInFrames": 391,
+      "leadInFrames": 9
+    },
+    "flatterCode": {
+      "file": "vo/03-flatter.mp3",
+      "durationSec": 12.624,
+      "startFrame": 779,
+      "startSec": 25.97,
+      "durationInFrames": 418,
+      "leadInFrames": 9
+    },
+    "effectsDi": {
+      "file": "vo/04-effects.mp3",
+      "durationSec": 14.304,
+      "startFrame": 1185,
+      "startSec": 39.5,
+      "durationInFrames": 469,
+      "leadInFrames": 9
+    },
+    "staticProofs": {
+      "file": "vo/05-proofs.mp3",
+      "durationSec": 12.96,
+      "startFrame": 1642,
+      "startSec": 54.73,
+      "durationInFrames": 428,
+      "leadInFrames": 9
+    },
+    "cachedTests": {
+      "file": "vo/06-cache.mp3",
+      "durationSec": 10.824,
+      "startFrame": 2058,
+      "startSec": 68.6,
+      "durationInFrames": 364,
+      "leadInFrames": 9
+    },
+    "endCard": {
+      "file": "vo/07-endcard.mp3",
+      "durationSec": 5.328,
+      "startFrame": 2410,
+      "startSec": 80.33,
+      "durationInFrames": 214,
+      "leadInFrames": 9
+    }
+  }
+}

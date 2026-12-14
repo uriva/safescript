@@ -1,4 +1,4 @@
-import { ThemeToggle } from "@/components/theme-toggle";
+import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 
 const code = {
   sync: `// sync.ss — pull contacts from CRM, write them to your DB
@@ -84,52 +84,7 @@ const CodeBlock = ({
 
 const SkillsPage = () => (
   <div className="flex min-h-full flex-col">
-    <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6 sm:px-8 lg:px-12">
-        <a href="/" className="font-mono text-sm font-bold tracking-tight">
-          safe<span className="text-emerald-500">script</span>
-        </a>
-        <nav className="flex items-center gap-1">
-          <a
-            href="/#docs"
-            className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            Docs
-          </a>
-            <a
-              href="/skills"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-foreground transition-colors"
-            >
-              Skills
-            </a>
-            <a
-              href="/llms.txt"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              llms.txt
-            </a>
-            <a
-              href="https://app.safescript.cc"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:text-emerald-400"
-            >
-              SafeApp &nearr;
-            </a>
-            <a
-              href="https://github.com/uriva/safescript"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            GitHub
-          </a>
-          <ThemeToggle />
-        </nav>
-      </div>
-    </header>
+    <SiteHeader active="skills" />
 
     <main className="flex-1">
       <div className="mx-auto max-w-3xl px-6 py-16 sm:px-8 sm:py-24 lg:px-12">
@@ -275,16 +230,7 @@ const SkillsPage = () => (
       </div>
     </main>
 
-    <footer className="border-t border-border">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6 sm:px-8 lg:px-12">
-        <span className="font-mono text-xs text-muted-foreground">
-          safescript
-        </span>
-        <span className="font-mono text-xs text-muted-foreground">
-          MIT License
-        </span>
-      </div>
-    </footer>
+    <SiteFooter />
   </div>
 );
 

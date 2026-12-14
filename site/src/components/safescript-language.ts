@@ -17,8 +17,9 @@ import type { HLJSApi, Language } from "highlight.js";
 
 const safescriptLanguage = (hljs: HLJSApi): Language => {
   const KEYWORDS = {
-    keyword: "return if else override map filter reduce import from",
-    literal: "true false null",
+    keyword:
+      "return if else type override map filter reduce some every find flatMap sortBy import from as perms hash",
+    literal: "true false null undefined",
     built_in: [
       // I/O ops
       "httpRequest",
@@ -26,28 +27,39 @@ const safescriptLanguage = (hljs: HLJSApi): Language => {
       "writeSecret",
       // Pure ops
       "jsonParse",
+      "tryJsonParse",
       "jsonStringify",
       "stringConcat",
       "stringSplit",
       "stringReplace",
-      "stringLength",
+      "stringRegex",
+      "stringRegexReplace",
       "stringSlice",
-      "arrayLength",
       "arrayConcat",
-      "arraySlice",
+      "arrayReverse",
+      "arraySortBy",
+      "arrayIncludes",
+      "indexBy",
+      "range",
       "objectKeys",
       "objectValues",
-      "objectMerge",
+      "objectEntries",
+      "objectFromEntries",
       "pick",
-      "omit",
+      "merge",
+      "parseUrl",
+      "parseNumber",
+      "dateIso",
+      "base64Encode",
+      "base64Decode",
+      "base64DecodedSize",
       // Crypto
       "sha256",
-      "hmac",
+      "hmacSha256",
+      "timingSafeEqual",
       "randomBytes",
-      "uuid",
       // Sources
-      "now",
-      "env",
+      "timestamp",
     ].join(" "),
   };
 

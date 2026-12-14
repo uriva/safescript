@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as React from "react";
+import Link from "next/link";
 import { ChevronDown } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { MarkdownContent } from "@/components/markdown-content";
 import { DocsToc } from "@/components/docs-toc";
+import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { getVersion } from "@/lib/version";
 
 const getReadmeContent = () => {
@@ -84,15 +85,21 @@ const HeroSection = ({ version }: { version?: string }) => (
 
     <div className="relative mx-auto max-w-6xl px-6 pb-20 pt-32 sm:px-8 lg:px-12">
       <div className="flex flex-col gap-8">
-        {/* Badge */}
-        {version && (
-          <div className="flex">
+        {/* Badge + case study link */}
+        <div className="flex flex-wrap items-center gap-3">
+          {version && (
             <span className="inline-flex items-center gap-2 rounded-none border border-primary/30 bg-primary/5 px-3 py-1.5 font-mono text-xs tracking-wider text-primary uppercase">
               <span className="inline-block size-1.5 rounded-full bg-emerald-500 animate-pulse" />
               v{version}
             </span>
-          </div>
-        )}
+          )}
+          <Link
+            href="/blog/rewriting-two-backends-in-safescript"
+            className="inline-flex items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/5 px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:bg-emerald-500/15"
+          >
+            Case study: 2 TypeScript backends rewritten (-25% to -35% LOC) &rarr;
+          </Link>
+        </div>
 
         {/* Title */}
         <h1 className="font-mono text-5xl font-bold tracking-tight sm:text-6xl lg:text-7xl">
@@ -170,7 +177,11 @@ const LanguageShowcase = () => (
             </div>
             <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
               Looks like stripped-down TypeScript. Arrow functions, optional
-              types, template literals, and{" "}
+              types, template literals, optional chaining{" "}
+              <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                ?.
+              </code>
+              , destructuring, computed keys, and{" "}
               <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 map
               </code>{" "}
@@ -181,6 +192,10 @@ const LanguageShowcase = () => (
               /{" "}
               <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 reduce
+              </code>{" "}
+              /{" "}
+              <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                sortBy
               </code>
               . What&apos;s missing is the whole point: no{" "}
               <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
@@ -192,7 +207,11 @@ const LanguageShowcase = () => (
               </code>
               , no recursion, no{" "}
               <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                eval
+                try/catch
+              </code>
+              , no{" "}
+              <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                async/await
               </code>
               , and{" "}
               <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
@@ -811,6 +830,282 @@ const LanguageShowcase = () => (
             branch still fails the check.
           </p>
         </div>
+
+        {/* 04: Real backends, not toy snippets */}
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-xs text-emerald-500">04</span>
+              <h2 className="font-mono text-sm font-semibold tracking-wide uppercase">
+                Real backends, not toy snippets
+              </h2>
+            </div>
+            <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
+              Removing loops,{" "}
+              <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                try/catch
+              </code>
+              , and{" "}
+              <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                async/await
+              </code>{" "}
+              sounds restrictive until you rewrite actual services in it. We
+              rewrote two existing TypeScript backends (54 HTTP endpoints total)
+              and measured the result.
+            </p>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="flex flex-col justify-between border border-border bg-card/40 p-6">
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <span className="font-mono text-sm font-bold text-foreground">
+                    AgentMail
+                  </span>
+                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-500">
+                    -25% LOC
+                  </span>
+                </div>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  24-endpoint email API with Svix webhook HMAC verification,
+                  replay protection, SSRF checks, spam filtering, and 3 external
+                  APIs (Resend, Gemini, PostHog).
+                </p>
+              </div>
+              <div className="mt-5 grid grid-cols-3 gap-2 border-t border-border pt-4 font-mono text-xs">
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    TS &rarr; .ss
+                  </div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    3,950 &rarr; 2,981
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    Host code
+                  </div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    195 LOC
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    Static proof
+                  </div>
+                  <div className="mt-0.5 font-semibold text-emerald-500">
+                    0 secret leaks
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between border border-border bg-card/40 p-6">
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <span className="font-mono text-sm font-bold text-foreground">
+                    Split
+                  </span>
+                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-500">
+                    -35% LOC
+                  </span>
+                </div>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  30-endpoint multi-currency expense splitter on SQLite with 5
+                  split modes, dual-provider live FX fallback, CSV export, and
+                  minimum-transfer debt simplification.
+                </p>
+              </div>
+              <div className="mt-5 grid grid-cols-3 gap-2 border-t border-border pt-4 font-mono text-xs">
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    TS &rarr; .ss
+                  </div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    3,649 &rarr; 2,376
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    Host code
+                  </div>
+                  <div className="mt-0.5 font-semibold text-foreground">
+                    135 LOC
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-muted-foreground uppercase">
+                    Static proof
+                  </div>
+                  <div className="mt-0.5 font-semibold text-emerald-500">
+                    0 GET writes
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <CodeBlock title="routes.ss" badge="declarative policy">
+              <div>
+                FX = <span style={dim}>[</span>
+                <span style={str}>&quot;open.er-api.com&quot;</span>
+                <span style={dim}>,</span>{" "}
+                <span style={str}>&quot;api.frankfurter.dev&quot;</span>
+                <span style={dim}>]</span>
+              </div>
+              <div>&nbsp;</div>
+              <div>
+                routes = <span style={dim}>() =&gt; [</span>
+              </div>
+              <div>
+                {"  "}
+                <span style={dim}>{"{"}</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>method</span>:{" "}
+                <span style={str}>&quot;GET&quot;</span>
+                <span style={dim}>,</span> <span style={key}>path</span>:{" "}
+                <span style={str}>&quot;/api/groups/:id/balances&quot;</span>
+                <span style={dim}>,</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>module</span>:{" "}
+                <span style={str}>&quot;service.ss&quot;</span>
+                <span style={dim}>,</span> <span style={key}>fn</span>:{" "}
+                <span style={str}>&quot;handleGetBalances&quot;</span>
+                <span style={dim}>,</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>hosts</span>: FX<span style={dim}>,</span>{" "}
+                <span style={key}>readOnly</span>:{" "}
+                <span style={warn}>true</span>
+                <span style={dim}>,</span>
+              </div>
+              <div>
+                {"  "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                {"  "}
+                <span style={dim}>{"{"}</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>method</span>:{" "}
+                <span style={str}>&quot;POST&quot;</span>
+                <span style={dim}>,</span> <span style={key}>path</span>:{" "}
+                <span style={str}>&quot;/api/groups&quot;</span>
+                <span style={dim}>,</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>module</span>:{" "}
+                <span style={str}>&quot;service.ss&quot;</span>
+                <span style={dim}>,</span> <span style={key}>fn</span>:{" "}
+                <span style={str}>&quot;handleCreateGroup&quot;</span>
+                <span style={dim}>,</span>
+              </div>
+              <div>
+                {"    "}
+                <span style={key}>bodySchema</span>:{" "}
+                <span style={dim}>{"{"}</span> <span style={key}>name</span>:{" "}
+                <span style={dim}>{"{"}</span> <span style={key}>type</span>:{" "}
+                <span style={str}>&quot;string&quot;</span>
+                <span style={dim}>,</span> <span style={key}>trim</span>:{" "}
+                <span style={warn}>true</span>
+                <span style={dim}>,</span> <span style={key}>min</span>:{" "}
+                <span style={warn}>1</span>
+                <span style={dim}>,</span> <span style={key}>required</span>:{" "}
+                <span style={warn}>true</span> <span style={dim}>{"}"}</span>{" "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                {"  "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                <span style={dim}>]</span>
+              </div>
+            </CodeBlock>
+
+            <CodeBlock title="host.ts" badge="full server wrapper">
+              <div>
+                <span style={kw}>import</span> <span style={dim}>{"{"}</span>{" "}
+                createRuntime, createHttpHandler, hostOp{" "}
+                <span style={dim}>{"}"}</span> <span style={kw}>from</span>{" "}
+                <span style={str}>&quot;@uri/safescript&quot;</span>
+              </div>
+              <div>&nbsp;</div>
+              <div>
+                <span style={kw}>const</span> runtime ={" "}
+                <span style={key}>createRuntime</span>
+                <span style={dim}>({"{"}</span>
+              </div>
+              <div>
+                {"  "}loadSource,
+              </div>
+              <div>
+                {"  "}ops: <span style={dim}>{"{"}</span> dbFirst, dbAll, dbRun{" "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                <span style={dim}>{"}"})</span>
+              </div>
+              <div>&nbsp;</div>
+              <div>
+                <span style={kw}>const</span> <span style={dim}>{"{"}</span>{" "}
+                handleRequest, verifyPolicies <span style={dim}>{"}"}</span> ={" "}
+                <span style={key}>createHttpHandler</span>
+                <span style={dim}>({"{"}</span>
+              </div>
+              <div>
+                {"  "}runtime,
+              </div>
+              <div>
+                {"  "}routesModule: <span style={dim}>{"{"}</span> module:{" "}
+                <span style={str}>&quot;routes.ss&quot;</span>{" "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                {"  "}authModule: <span style={dim}>{"{"}</span> module:{" "}
+                <span style={str}>&quot;auth.ss&quot;</span>{" "}
+                <span style={dim}>{"}"},</span>
+              </div>
+              <div>
+                {"  "}cors: <span style={warn}>true</span>,
+              </div>
+              <div>
+                <span style={dim}>{"}"})</span>
+              </div>
+              <div>&nbsp;</div>
+              <div>
+                <span style={dim}>{"// Proves hosts, secrets & readOnly before traffic hits"}</span>
+              </div>
+              <div>
+                <span style={kw}>await</span>{" "}
+                <span style={key}>verifyPolicies</span>
+                <span style={dim}>()</span>
+              </div>
+            </CodeBlock>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-emerald-500/40 bg-emerald-500/5 px-5 py-4">
+            <p className="text-sm text-muted-foreground">
+              Full numbers, code comparisons, and where the boundary stays (dynamic
+              URLs, dense bitmask DP, streaming I/O).
+            </p>
+            <Link
+              href="/blog/rewriting-two-backends-in-safescript"
+              className="shrink-0 font-mono text-xs font-semibold text-emerald-500 transition-colors hover:text-emerald-400"
+            >
+              Read the write-up &rarr;
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -1020,11 +1315,17 @@ const InstallSection = () => (
         </h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <CodeBlock title="CLI (macOS / Linux)">
-            <span style={dim}>$</span> curl -fsSL{" "}
-            <span style={str}>
-              https://raw.githubusercontent.com/uriva/safescript/main/install.sh
-            </span>{" "}
-            | sh
+            <div>
+              <span style={dim}>$</span> curl -fsSL{" "}
+              <span style={str}>
+                https://raw.githubusercontent.com/uriva/safescript/main/install.sh
+              </span>{" "}
+              | sh
+            </div>
+            <div>
+              <span style={dim}>$</span> safescript{" "}
+              <span style={kw}>check</span> script.ss
+            </div>
           </CodeBlock>
           <CodeBlock title="Give to Any AI Agent (Zero Setup)">
             Read{" "}
@@ -1385,53 +1686,7 @@ const Page = () => {
 
   return (
     <div className="flex min-h-full flex-col">
-      {/* Nav */}
-      <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6 sm:px-8 lg:px-12">
-          <a href="/" className="font-mono text-sm font-bold tracking-tight">
-            safe<span className="text-emerald-500">script</span>
-          </a>
-          <nav className="flex items-center gap-1">
-            <a
-              href="#docs"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              Docs
-            </a>
-            <a
-              href="/skills"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              Skills
-            </a>
-            <a
-              href="/llms.txt"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hidden rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-block"
-            >
-              llms.txt
-            </a>
-            <a
-              href="https://app.safescript.cc"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:text-emerald-400"
-            >
-              SafeApp &nearr;
-            </a>
-            <a
-              href="https://github.com/uriva/safescript"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-              GitHub
-            </a>
-            <ThemeToggle />
-          </nav>
-        </div>
-      </header>
+      <SiteHeader active="home" />
 
       <main className="flex-1">
         <HeroSection version={version} />
@@ -1461,25 +1716,7 @@ const Page = () => {
         </section>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-border">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6 sm:px-8 lg:px-12">
-          <span className="font-mono text-xs text-muted-foreground">
-            safescript &middot;{" "}
-            <a
-              href="https://app.safescript.cc"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-emerald-500"
-            >
-              SafeApp
-            </a>
-          </span>
-          <span className="font-mono text-xs text-muted-foreground">
-            MIT License
-          </span>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 };

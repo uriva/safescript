@@ -944,8 +944,13 @@ const parseMethodOrNamespaceCall = (
       `Method '.reduce(...)' is not supported at ${line}:${col}. In Safescript, use the top-level 'reduce(fn, initial, array)' form instead. Check syntax reference: safescript/safescript-language-reference.`,
     );
   }
+  if (field === "indexOf") {
+    throw new Error(
+      `Method '.indexOf(...)' is not supported at ${line}:${col}. Use 'str.includes(needle)' (returns boolean directly; note 'stringIncludes(...)' returns { result: boolean }) or 'stringRegex(str, pattern)'. Check syntax reference: safescript/safescript-language-reference.`,
+    );
+  }
   throw new Error(
-    `Method call '.${field}(...)' is not supported in Safescript at ${line}:${col}. Use top-level built-in ops (such as keys(obj), slice(str, start, end), split(str, delim), stringIncludes({ haystack, needle }), stringLower(str)). Check syntax reference: safescript/safescript-language-reference.`,
+    `Method call '.${field}(...)' is not supported in Safescript at ${line}:${col}. Use built-in string/array syntax (such as str.includes(needle), str.toLowerCase(), str.slice(start, end), str.split(delim)) or top-level ops (keys(obj), slice(str, start, end), split(str, delim), stringIncludes({ haystack, needle }).result). Check syntax reference: safescript/safescript-language-reference.`,
   );
 };
 

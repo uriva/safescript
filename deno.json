@@ -1,6 +1,6 @@
 {
   "name": "@uri/safescript",
-  "version": "0.1.63",
+  "version": "0.1.64",
   "exports": {
     ".": "./mod.ts",
     "./node": "./src/contextNode.ts"

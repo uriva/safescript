@@ -3786,3 +3786,33 @@ Deno.test("signature - multi-host secret policy allows independent fetches befor
   assertEquals(violations.length, 1);
   assertEquals(violations[0].kind, "hosts");
 });
+
+Deno.test("parse - .indexOf() and unsupported method errors guide to boolean str.includes()", () => {
+  const indexOfErr = assertThrows(
+    () => parseSource(`main = () => { return "hello world".indexOf("world") }`),
+    Error,
+  );
+  assertEquals(indexOfErr.message.includes("str.includes(needle)"), true);
+  assertEquals(
+    indexOfErr.message.includes(
+      "note 'stringIncludes(...)' returns { result: boolean }",
+    ),
+    true,
+  );
+
+  const unsupportedErr = assertThrows(
+    () => parseSource(`main = () => { return "42".padStart(4, "0") }`),
+    Error,
+  );
+  assertEquals(unsupportedErr.message.includes("str.includes(needle)"), true);
+  assertEquals(
+    unsupportedErr.message.includes(
+      "stringIncludes({ haystack, needle }).result",
+    ),
+    true,
+  );
+  assertEquals(
+    unsupportedErr.message.includes("stringIncludes({ haystack, needle }),"),
+    false,
+  );
+});

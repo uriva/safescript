@@ -1,4 +1,14 @@
+import type { Metadata } from "next";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+
+export const metadata: Metadata = {
+  title: "Skills | safescript",
+  description:
+    "Why AI agent skills need provably safe scripts with static signatures, guaranteed termination, and hash-pinned dependencies.",
+  alternates: {
+    canonical: "/skills",
+  },
+};
 
 const code = {
   sync: `// sync.ss — pull contacts from CRM, write them to your DB
@@ -70,13 +80,17 @@ const CodeBlock = ({
   title: string;
   children: string;
 }) => (
-  <div className="overflow-hidden border border-border">
+  <div className="min-w-0 overflow-hidden border border-border">
     <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-4 py-2">
       <span className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
         {title}
       </span>
     </div>
-    <pre className="overflow-x-auto p-4 text-xs leading-relaxed">
+    <pre
+      tabIndex={0}
+      aria-label={`${title} code example`}
+      className="overflow-x-auto p-4 text-xs leading-relaxed"
+    >
       <code>{children}</code>
     </pre>
   </div>

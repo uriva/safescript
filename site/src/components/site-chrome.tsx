@@ -7,20 +7,23 @@ export const SiteHeader = ({
   active?: "home" | "blog" | "skills";
 }) => (
   <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-sm">
-    <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6 sm:px-8 lg:px-12">
-      <Link href="/" className="font-mono text-sm font-bold tracking-tight">
-        safe<span className="text-emerald-500">script</span>
+    <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-8 lg:px-12">
+      <Link
+        href="/"
+        className="shrink-0 font-mono text-sm font-bold tracking-tight"
+      >
+        safe<span className="text-emerald-800 dark:text-emerald-500">script</span>
       </Link>
-      <nav className="flex items-center gap-1">
+      <nav aria-label="Primary" className="flex min-w-0 items-center gap-0.5 sm:gap-1">
         <Link
           href={active === "home" ? "#docs" : "/#docs"}
-          className="rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+          className="rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:px-3"
         >
           Docs
         </Link>
         <Link
           href="/blog"
-          className={`rounded-none px-3 py-1.5 font-mono text-xs transition-colors ${
+          className={`rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap transition-colors sm:px-3 ${
             active === "blog"
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground"
@@ -30,7 +33,7 @@ export const SiteHeader = ({
         </Link>
         <Link
           href="/skills"
-          className={`rounded-none px-3 py-1.5 font-mono text-xs transition-colors ${
+          className={`rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap transition-colors sm:px-3 ${
             active === "skills"
               ? "text-foreground"
               : "text-muted-foreground hover:text-foreground"
@@ -42,7 +45,7 @@ export const SiteHeader = ({
           href="/llms.txt"
           target="_blank"
           rel="noopener noreferrer"
-          className="hidden rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-block"
+          className="hidden rounded-none px-3 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:inline-block"
         >
           llms.txt
         </a>
@@ -50,7 +53,7 @@ export const SiteHeader = ({
           href="https://app.safescript.cc"
           target="_blank"
           rel="noopener noreferrer"
-          className="rounded-none px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:text-emerald-400"
+          className="rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-emerald-800 transition-colors hover:text-emerald-700 dark:text-emerald-500 dark:hover:text-emerald-400 sm:px-3"
         >
           SafeApp ↗
         </a>
@@ -58,7 +61,7 @@ export const SiteHeader = ({
           href="https://github.com/uriva/safescript"
           target="_blank"
           rel="noopener noreferrer"
-          className="hidden rounded-none px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-block"
+          className="hidden rounded-none px-3 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:inline-block"
         >
           GitHub
         </a>

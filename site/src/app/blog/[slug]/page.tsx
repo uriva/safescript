@@ -19,6 +19,9 @@ export const generateMetadata = async ({
   return {
     title: `${post.title} | safescript`,
     description: post.subtitle,
+    alternates: {
+      canonical: `/blog/${post.slug}`,
+    },
     openGraph: {
       title: post.title,
       description: post.subtitle,
@@ -46,7 +49,7 @@ const BlogPostPage = async ({
           <div className="mb-8">
             <Link
               href="/blog"
-              className="font-mono text-xs text-muted-foreground transition-colors hover:text-emerald-500"
+              className="font-mono text-xs text-muted-foreground transition-colors hover:text-emerald-800 dark:text-emerald-500"
             >
               &larr; All posts
             </Link>
@@ -84,7 +87,7 @@ const BlogPostPage = async ({
                   <div className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
                     {m.label}
                   </div>
-                  <div className="mt-1 font-mono text-lg font-bold text-emerald-500">
+                  <div className="mt-1 font-mono text-lg font-bold text-emerald-800 dark:text-emerald-500">
                     {m.value}
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
@@ -109,7 +112,7 @@ const BlogPostPage = async ({
                 href="/llms.txt"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-5 font-mono text-xs text-emerald-500 transition-colors hover:bg-emerald-500/20"
+                className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-5 font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/20"
               >
                 Give /llms.txt to your agent
               </a>

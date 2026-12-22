@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as React from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -8,6 +9,12 @@ import { DocsToc } from "@/components/docs-toc";
 import { ExplainerVideo } from "@/components/explainer-video";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { getVersion } from "@/lib/version";
+
+export const metadata: Metadata = {
+  alternates: {
+    canonical: "https://safescript.cc/",
+  },
+};
 
 const getReadmeContent = () => {
   const readmePath = path.join(/*turbopackIgnore: true*/ process.cwd(), "..", "README.md");
@@ -43,32 +50,34 @@ const CodeBlock = ({
     tone === "fail" ? "bg-red-500" : "bg-emerald-500";
   const badgeClass =
     tone === "pass"
-      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400"
       : tone === "fail"
-        ? "border-red-500/40 bg-red-500/10 text-red-500"
+        ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400"
         : "border-border bg-muted/40 text-muted-foreground";
 
   return (
-    <div className={`overflow-hidden rounded-none border ${borderClass}`}>
+    <div className={`min-w-0 overflow-hidden rounded-none border ${borderClass}`}>
       <div
         className="flex items-center justify-between gap-2 border-b border-border px-4 py-2"
         style={{ background: "var(--sig-bar-bg)" }}
       >
-        <div className="flex items-center gap-2">
-          <span className={`size-2 rounded-full ${dotClass}`} />
-          <span className="font-mono text-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />
+          <span className="truncate font-mono text-xs text-muted-foreground">
             {title}
           </span>
         </div>
         {badge && (
           <span
-            className={`border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase ${badgeClass}`}
+            className={`shrink-0 border px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase ${badgeClass}`}
           >
             {badge}
           </span>
         )}
       </div>
       <pre
+        tabIndex={0}
+        aria-label={`${title} code example`}
         className="overflow-x-auto p-4 font-mono text-xs leading-relaxed sm:text-[13px]"
         style={{ background: "var(--sig-bg)", color: "var(--sig-text)" }}
       >
@@ -96,7 +105,7 @@ const HeroSection = ({ version }: { version?: string }) => (
           )}
           <Link
             href="/blog/rewriting-two-backends-in-safescript"
-            className="inline-flex items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/5 px-3 py-1.5 font-mono text-xs text-emerald-500 transition-colors hover:bg-emerald-500/15"
+            className="inline-flex items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/5 px-3 py-1.5 font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/15"
           >
             Case study: 2 TypeScript backends rewritten (-25% to -35% LOC) &rarr;
           </Link>
@@ -105,7 +114,7 @@ const HeroSection = ({ version }: { version?: string }) => (
         {/* Title */}
         <h1 className="font-mono text-5xl font-bold tracking-tight sm:text-6xl lg:text-7xl">
           safe
-          <span className="text-emerald-500">script</span>
+          <span className="text-emerald-800 dark:text-emerald-500">script</span>
           <span className="ml-4 inline-block text-4xl sm:text-5xl lg:text-6xl">
             😌
           </span>
@@ -118,7 +127,7 @@ const HeroSection = ({ version }: { version?: string }) => (
             review.
           </p>
           <p className="text-base leading-relaxed text-muted-foreground sm:text-lg">
-            Turing-<span className="text-emerald-500">in</span>complete by
+            Turing-<span className="text-emerald-800 dark:text-emerald-500">in</span>complete by
             design. Every script compiles to a static signature you check
             against a policy before anything runs. No VM, no container, no
             sandbox.
@@ -143,7 +152,7 @@ const HeroSection = ({ version }: { version?: string }) => (
             href="/llms.txt"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-11 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-6 font-mono text-sm text-emerald-500 transition-colors hover:bg-emerald-500/20"
+            className="inline-flex h-11 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-6 font-mono text-sm text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/20"
           >
             Agent spec (/llms.txt)
           </a>
@@ -175,7 +184,7 @@ const ExplainerSection = () => (
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-2">
-            <span className="font-mono text-xs tracking-widest text-emerald-500 uppercase">
+            <span className="font-mono text-xs tracking-widest text-emerald-800 dark:text-emerald-500 uppercase">
               Video explainers
             </span>
             <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
@@ -184,7 +193,7 @@ const ExplainerSection = () => (
           </div>
           <Link
             href="/blog/rewriting-two-backends-in-safescript"
-            className="font-mono text-xs text-emerald-500 transition-colors hover:underline"
+            className="font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:underline"
           >
             Read the full write-up &rarr;
           </Link>
@@ -203,7 +212,7 @@ const LanguageShowcase = () => (
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-emerald-500">01</span>
+              <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">01</span>
               <h2 className="font-mono text-sm font-semibold tracking-wide uppercase">
                 Code syntax
               </h2>
@@ -336,7 +345,7 @@ const LanguageShowcase = () => (
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="border border-border bg-card/40 p-4">
-              <div className="font-mono text-xs font-semibold text-emerald-500">
+              <div className="font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-500">
                 Literal hosts only
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -345,7 +354,7 @@ const LanguageShowcase = () => (
               </p>
             </div>
             <div className="border border-border bg-card/40 p-4">
-              <div className="font-mono text-xs font-semibold text-emerald-500">
+              <div className="font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-500">
                 Every program halts
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -366,7 +375,7 @@ const LanguageShowcase = () => (
               </p>
             </div>
             <div className="border border-border bg-card/40 p-4">
-              <div className="font-mono text-xs font-semibold text-emerald-500">
+              <div className="font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-500">
                 Closed op set
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -384,7 +393,7 @@ const LanguageShowcase = () => (
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-emerald-500">02</span>
+              <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">02</span>
               <h2 className="font-mono text-sm font-semibold tracking-wide uppercase">
                 Policy syntax
               </h2>
@@ -405,7 +414,7 @@ const LanguageShowcase = () => (
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <div className="flex flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-3">
               <CodeBlock title="verify.ts" badge="host policy">
                 <div>
                   <span style={kw}>import</span>{" "}
@@ -476,7 +485,7 @@ const LanguageShowcase = () => (
               </p>
             </div>
 
-            <div className="flex flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-3">
               <CodeBlock title="main.ss" badge="import perms">
                 <div>
                   <span style={kw}>import</span> sendReceipts{" "}
@@ -567,7 +576,7 @@ const LanguageShowcase = () => (
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-emerald-500">03</span>
+              <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">03</span>
               <h2 className="font-mono text-sm font-semibold tracking-wide uppercase">
                 One that passes, one that breaks
               </h2>
@@ -587,7 +596,7 @@ const LanguageShowcase = () => (
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* PASS example */}
-            <div className="flex flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-3">
               <CodeBlock title="pass.ss" badge="pass · 0 violations" tone="pass">
                 <div>
                   sendReceipt = <span style={dim}>(</span>orderId:{" "}
@@ -677,10 +686,10 @@ const LanguageShowcase = () => (
 
               <div className="border border-emerald-500/40 bg-emerald-500/5 p-4 font-mono text-xs leading-relaxed">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="font-semibold text-emerald-500 uppercase">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-500 uppercase">
                     Static signature
                   </span>
-                  <span className="text-emerald-500">
+                  <span className="text-emerald-800 dark:text-emerald-500">
                     violations: []
                   </span>
                 </div>
@@ -696,7 +705,7 @@ const LanguageShowcase = () => (
                   <span style={kw}>param:orderId</span>
                 </div>
                 <div className="mt-2.5 border-t border-emerald-500/20 pt-2.5 font-sans text-xs text-foreground">
-                  <span className="font-mono font-semibold text-emerald-500">
+                  <span className="font-mono font-semibold text-emerald-800 dark:text-emerald-500">
                     Approved.
                   </span>{" "}
                   <code className="font-mono text-[11px]">apiKey</code> only
@@ -708,7 +717,7 @@ const LanguageShowcase = () => (
             </div>
 
             {/* BREAK example */}
-            <div className="flex flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-3">
               <CodeBlock title="break.ss" badge="fail · 1 violation" tone="fail">
                 <div>
                   sendReceipt = <span style={dim}>(</span>orderId:{" "}
@@ -868,7 +877,7 @@ const LanguageShowcase = () => (
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-emerald-500">04</span>
+              <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">04</span>
               <h2 className="font-mono text-sm font-semibold tracking-wide uppercase">
                 Real backends, not toy snippets
               </h2>
@@ -895,7 +904,7 @@ const LanguageShowcase = () => (
                   <span className="font-mono text-sm font-bold text-foreground">
                     AgentMail
                   </span>
-                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-500">
+                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-500">
                     -25% LOC
                   </span>
                 </div>
@@ -926,7 +935,7 @@ const LanguageShowcase = () => (
                   <div className="text-[10px] text-muted-foreground uppercase">
                     Static proof
                   </div>
-                  <div className="mt-0.5 font-semibold text-emerald-500">
+                  <div className="mt-0.5 font-semibold text-emerald-800 dark:text-emerald-500">
                     0 secret leaks
                   </div>
                 </div>
@@ -939,7 +948,7 @@ const LanguageShowcase = () => (
                   <span className="font-mono text-sm font-bold text-foreground">
                     Split
                   </span>
-                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-500">
+                  <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-500">
                     -35% LOC
                   </span>
                 </div>
@@ -970,7 +979,7 @@ const LanguageShowcase = () => (
                   <div className="text-[10px] text-muted-foreground uppercase">
                     Static proof
                   </div>
-                  <div className="mt-0.5 font-semibold text-emerald-500">
+                  <div className="mt-0.5 font-semibold text-emerald-800 dark:text-emerald-500">
                     0 GET writes
                   </div>
                 </div>
@@ -1133,7 +1142,7 @@ const LanguageShowcase = () => (
             </p>
             <Link
               href="/blog/rewriting-two-backends-in-safescript"
-              className="shrink-0 font-mono text-xs font-semibold text-emerald-500 transition-colors hover:text-emerald-400"
+              className="shrink-0 font-mono text-xs font-semibold text-emerald-800 dark:text-emerald-500 transition-colors hover:text-emerald-400"
             >
               Read the write-up &rarr;
             </Link>
@@ -1197,7 +1206,7 @@ const ProblemSection = () => (
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <span className="font-mono text-[11px] opacity-75">
+                  <span className="font-mono text-[11px]">
                     Nov 2018
                   </span>
                   <ChevronDown className="size-3.5 transition-transform duration-200 group-open:rotate-180" />
@@ -1252,7 +1261,7 @@ const ProblemSection = () => (
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <span className="font-mono text-[11px] opacity-75">
+                  <span className="font-mono text-[11px]">
                     Mar 2023
                   </span>
                   <ChevronDown className="size-3.5 transition-transform duration-200 group-open:rotate-180" />
@@ -1303,7 +1312,7 @@ const ProblemSection = () => (
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                  <span className="font-mono text-[11px] opacity-75">
+                  <span className="font-mono text-[11px]">
                     May 2023
                   </span>
                   <ChevronDown className="size-3.5 transition-transform duration-200 group-open:rotate-180" />
@@ -1321,7 +1330,7 @@ const ProblemSection = () => (
         {/* The Solution */}
         <div className="rounded-none border-2 border-emerald-500/50 bg-emerald-500/5 p-6 sm:p-8">
           <div className="mb-3">
-            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
               Decouple policy from code
             </span>
           </div>
@@ -1399,7 +1408,7 @@ const SandboxComparison = () => (
           {/* Docker / Containers */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 Containers
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1420,7 +1429,7 @@ const SandboxComparison = () => (
           {/* Firecracker / microVMs */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 microVMs
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1441,7 +1450,7 @@ const SandboxComparison = () => (
           {/* V8 Isolates */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 V8 Isolates
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1466,7 +1475,7 @@ const SandboxComparison = () => (
           {/* Deno Permissions */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 Deno Permissions
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1494,7 +1503,7 @@ const SandboxComparison = () => (
           {/* JS Sandboxes */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 JS Sandboxes
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1516,7 +1525,7 @@ const SandboxComparison = () => (
           {/* Wasm */}
           <div className="rounded-none border border-border p-6">
             <div className="mb-3 flex items-center gap-3">
-              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+              <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
                 WebAssembly
               </span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -1539,7 +1548,7 @@ const SandboxComparison = () => (
         {/* The safescript alternative */}
         <div className="rounded-none border-2 border-emerald-500/50 bg-emerald-500/5 p-6">
           <div className="mb-3">
-            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
               safescript&apos;s approach
             </span>
           </div>
@@ -1560,7 +1569,11 @@ const SandboxComparison = () => (
         </div>
 
         {/* Summary table */}
-        <div className="overflow-x-auto rounded-none border border-border">
+        <div
+          tabIndex={0}
+          aria-label="Sandbox comparison table"
+          className="overflow-x-auto rounded-none border border-border"
+        >
           <table className="w-full text-left font-mono text-xs">
             <thead>
               <tr
@@ -1579,47 +1592,47 @@ const SandboxComparison = () => (
             >
               <tr>
                 <td className="px-4 py-3">Containers</td>
-                <td className="px-4 py-3 text-red-500">500ms–10s</td>
-                <td className="px-4 py-3 text-red-500">~35MB+</td>
-                <td className="px-4 py-3 text-yellow-500">partial</td>
+                <td className="px-4 py-3 text-red-700 dark:text-red-400">500ms–10s</td>
+                <td className="px-4 py-3 text-red-700 dark:text-red-400">~35MB+</td>
+                <td className="px-4 py-3 text-amber-800 dark:text-yellow-400">partial</td>
               </tr>
               <tr>
                 <td className="px-4 py-3">microVMs</td>
-                <td className="px-4 py-3 text-yellow-500">~125ms</td>
-                <td className="px-4 py-3 text-yellow-500">~5MB+</td>
-                <td className="px-4 py-3 text-emerald-500">yes</td>
+                <td className="px-4 py-3 text-amber-800 dark:text-yellow-400">~125ms</td>
+                <td className="px-4 py-3 text-amber-800 dark:text-yellow-400">~5MB+</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">yes</td>
               </tr>
               <tr>
                 <td className="px-4 py-3">V8 Isolates</td>
-                <td className="px-4 py-3 text-emerald-500">~5ms</td>
-                <td className="px-4 py-3 text-emerald-500">~3MB</td>
-                <td className="px-4 py-3 text-yellow-500">runtime only</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">~5ms</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">~3MB</td>
+                <td className="px-4 py-3 text-amber-800 dark:text-yellow-400">runtime only</td>
               </tr>
               <tr>
                 <td className="px-4 py-3">Deno perms</td>
-                <td className="px-4 py-3 text-emerald-500">0</td>
-                <td className="px-4 py-3 text-emerald-500">0</td>
-                <td className="px-4 py-3 text-red-500">no</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">0</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">0</td>
+                <td className="px-4 py-3 text-red-700 dark:text-red-400">no</td>
               </tr>
               <tr>
                 <td className="px-4 py-3">JS sandboxes</td>
-                <td className="px-4 py-3 text-emerald-500">&lt;1ms</td>
-                <td className="px-4 py-3 text-emerald-500">~2MB</td>
-                <td className="px-4 py-3 text-red-500">varies</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">&lt;1ms</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">~2MB</td>
+                <td className="px-4 py-3 text-red-700 dark:text-red-400">varies</td>
               </tr>
               <tr>
                 <td className="px-4 py-3">Wasm</td>
-                <td className="px-4 py-3 text-yellow-500">~10ms</td>
-                <td className="px-4 py-3 text-emerald-500">~2MB</td>
-                <td className="px-4 py-3 text-emerald-500">yes</td>
+                <td className="px-4 py-3 text-amber-800 dark:text-yellow-400">~10ms</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">~2MB</td>
+                <td className="px-4 py-3 text-emerald-800 dark:text-emerald-400">yes</td>
               </tr>
               <tr className="bg-emerald-500/5">
-                <td className="px-4 py-3 font-semibold text-emerald-500">
+                <td className="px-4 py-3 font-semibold text-emerald-800 dark:text-emerald-400">
                   safescript
                 </td>
-                <td className="px-4 py-3 font-semibold text-emerald-500">0</td>
-                <td className="px-4 py-3 font-semibold text-emerald-500">0</td>
-                <td className="px-4 py-3 font-semibold text-emerald-500">
+                <td className="px-4 py-3 font-semibold text-emerald-800 dark:text-emerald-400">0</td>
+                <td className="px-4 py-3 font-semibold text-emerald-800 dark:text-emerald-400">0</td>
+                <td className="px-4 py-3 font-semibold text-emerald-800 dark:text-emerald-400">
                   static proof
                 </td>
               </tr>
@@ -1637,7 +1650,7 @@ const SafeAppSection = () => (
       <div className="rounded-none border-2 border-emerald-500/40 bg-card/50 p-6 sm:p-10">
         <div className="flex flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-500 uppercase">
+            <span className="font-mono text-xs font-semibold tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
               Hosted Full-Stack Runtime &middot; Built on SafeScript
             </span>
             <span className="border border-border bg-muted/40 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground">
@@ -1661,7 +1674,7 @@ const SafeAppSection = () => (
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="border border-border bg-background/60 p-4">
-              <div className="font-mono text-sm font-semibold text-emerald-500">
+              <div className="font-mono text-sm font-semibold text-emerald-800 dark:text-emerald-500">
                 ~50ms Edge Deploy
               </div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -1670,7 +1683,7 @@ const SafeAppSection = () => (
               </p>
             </div>
             <div className="border border-border bg-background/60 p-4">
-              <div className="font-mono text-sm font-semibold text-emerald-500">
+              <div className="font-mono text-sm font-semibold text-emerald-800 dark:text-emerald-500">
                 Batteries Included
               </div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -1679,7 +1692,7 @@ const SafeAppSection = () => (
               </p>
             </div>
             <div className="border border-border bg-background/60 p-4">
-              <div className="font-mono text-sm font-semibold text-emerald-500">
+              <div className="font-mono text-sm font-semibold text-emerald-800 dark:text-emerald-500">
                 Provably Leak-Free
               </div>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -1713,12 +1726,55 @@ const SafeAppSection = () => (
   </section>
 );
 
+const buildJsonLd = (version: string) => ({
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      name: "safescript",
+      url: "https://safescript.cc/",
+      description:
+        "Turing-incomplete language for AI agents with static verification. Provably safe against supply chain attacks, running in-process with zero VM overhead.",
+    },
+    {
+      "@type": "SoftwareApplication",
+      name: "safescript",
+      applicationCategory: "DeveloperApplication",
+      operatingSystem: "Cross-platform",
+      url: "https://safescript.cc/",
+      downloadUrl: "https://github.com/uriva/safescript",
+      codeRepository: "https://github.com/uriva/safescript",
+      license: "https://opensource.org/licenses/MIT",
+      ...(version ? { softwareVersion: version } : {}),
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "USD",
+      },
+      description:
+        "Turing-incomplete language for AI agents with static verification. Provably safe against supply chain attacks, running in-process with zero VM overhead.",
+    },
+    {
+      "@type": "ComputerLanguage",
+      name: "safescript",
+      url: "https://safescript.cc/",
+      description:
+        "A Turing-incomplete programming language for AI agents designed for static verification of hosts, secrets, and data flow.",
+    },
+  ],
+});
+
 const Page = () => {
   const readmeContent = getReadmeContent();
   const version = getVersion();
+  const jsonLd = buildJsonLd(version);
 
   return (
     <div className="flex min-h-full flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <SiteHeader active="home" />
 
       <main className="flex-1">

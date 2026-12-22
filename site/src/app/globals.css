@@ -61,7 +61,7 @@
   --secondary: oklch(0.95 0.005 85);
   --secondary-foreground: oklch(0.18 0.01 60);
   --muted: oklch(0.94 0.005 85);
-  --muted-foreground: oklch(0.50 0.01 60);
+  --muted-foreground: oklch(0.44 0.01 60);
   --accent: oklch(0.94 0.005 85);
   --accent-foreground: oklch(0.18 0.01 60);
   --destructive: oklch(0.577 0.245 27.325);
@@ -137,12 +137,12 @@
   --sig-bg: oklch(0.96 0.003 85);
   --sig-text: oklch(0.25 0.01 60);
   --sig-bar-bg: oklch(0.93 0.005 85);
-  --sig-key: #4078f2;
-  --sig-string: #50a14f;
-  --sig-brace: oklch(0.50 0.01 60);
-  --sig-red: #e45649;
-  --sig-purple: #a626a4;
-  --sig-orange: #986801;
+  --sig-key: #2557c7;
+  --sig-string: #2c7a38;
+  --sig-brace: oklch(0.45 0.01 60);
+  --sig-red: #a61e1e;
+  --sig-purple: #8b1e89;
+  --sig-orange: #8a5600;
 }
 
 .dark {
@@ -177,7 +177,7 @@
 }
 
 .prose-safescript a {
-  @apply text-emerald-600 dark:text-emerald-400 underline underline-offset-2 decoration-emerald-600/30 dark:decoration-emerald-400/30 hover:decoration-emerald-600 dark:hover:decoration-emerald-400 transition-colors;
+  @apply text-emerald-800 dark:text-emerald-400 underline underline-offset-2 decoration-emerald-800/30 dark:decoration-emerald-400/30 hover:decoration-emerald-800 dark:hover:decoration-emerald-400 transition-colors;
 }
 
 .prose-safescript strong {
@@ -230,35 +230,36 @@
 /* Override highlight.js token colors in light mode */
 .prose-safescript pre code.hljs {
   background: transparent;
+  overflow-x: visible;
 }
 
 :root:not(.dark) .prose-safescript .hljs-keyword,
 :root:not(.dark) .prose-safescript .hljs-selector-tag,
 :root:not(.dark) .prose-safescript .hljs-type {
-  color: #a626a4;
+  color: #8b1e89;
 }
 
 :root:not(.dark) .prose-safescript .hljs-string,
 :root:not(.dark) .prose-safescript .hljs-attr {
-  color: #50a14f;
+  color: #2c7a38;
 }
 
 :root:not(.dark) .prose-safescript .hljs-number,
 :root:not(.dark) .prose-safescript .hljs-literal {
-  color: #986801;
+  color: #8a5600;
 }
 
 :root:not(.dark) .prose-safescript .hljs-title,
 :root:not(.dark) .prose-safescript .hljs-function {
-  color: #4078f2;
+  color: #2557c7;
 }
 
 :root:not(.dark) .prose-safescript .hljs-comment {
-  color: #a0a1a7;
+  color: #59606c;
 }
 
 :root:not(.dark) .prose-safescript .hljs-built_in {
-  color: #c18401;
+  color: #8a5600;
 }
 
 :root:not(.dark) .prose-safescript .hljs-params {
@@ -292,7 +293,7 @@
 }
 
 .dark .prose-safescript .hljs-comment {
-  color: #768390;
+  color: #909dab;
 }
 
 .dark .prose-safescript .hljs-built_in {
@@ -312,7 +313,7 @@
 }
 
 .prose-safescript table {
-  @apply mb-5 w-full border-collapse text-sm;
+  @apply mb-0 w-full border-collapse text-sm;
 }
 
 .prose-safescript thead th {

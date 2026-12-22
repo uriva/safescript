@@ -14,9 +14,9 @@ const dmSans = DM_Sans({
 });
 
 const siteUrl = "https://safescript.cc";
-const title = "safescript — A programming language for AI agents that doesn't require code review";
+const title = "safescript — Safe AI Agent Language, No Code Review";
 const description =
-  "A Turing-incomplete programming language, designed for easy static verification. Provably safe, immune to supply chain attacks, and ready to run in-process with zero VM overhead.";
+  "Turing-incomplete language for AI agents with static verification. Provably safe against supply chain attacks, running in-process with zero VM overhead.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

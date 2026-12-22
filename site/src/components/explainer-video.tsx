@@ -110,9 +110,9 @@ export const ExplainerVideo = () => {
                     : "border-border bg-card/40 text-muted-foreground hover:border-foreground/30 hover:text-foreground"
                 }`}
               >
-                <span className="mr-2 text-emerald-500">0{idx + 1}</span>
+                <span className="mr-2 text-emerald-800 dark:text-emerald-500">0{idx + 1}</span>
                 {v.tabLabel}
-                <span className="ml-2 opacity-60">({v.durationLabel})</span>
+                <span className="ml-2 text-muted-foreground">({v.durationLabel})</span>
               </button>
             );
           })}
@@ -125,17 +125,17 @@ export const ExplainerVideo = () => {
       {/* Main video window */}
       <div className="overflow-hidden rounded-none border border-emerald-500/40 bg-[#15171c]">
         <div
-          className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5"
           style={{ background: "var(--sig-bar-bg)" }}
         >
-          <div className="flex items-center gap-2">
-            <span className="size-2 rounded-full bg-emerald-500" />
-            <span className="font-mono text-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
+            <span className="truncate font-mono text-xs text-muted-foreground">
               {track.filename}
             </span>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-500 uppercase">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-800 dark:text-emerald-400 uppercase">
               {track.durationLabel} · 1080p · voice + subs
             </span>
             <a
@@ -194,7 +194,7 @@ export const ExplainerVideo = () => {
                   : "border-border bg-card/40 text-muted-foreground hover:border-foreground/30 hover:text-foreground"
               }`}
             >
-              <span className="mr-1.5 text-emerald-500">{ch.num}</span>
+              <span className="mr-1.5 text-emerald-800 dark:text-emerald-500">{ch.num}</span>
               <span>{ch.label}</span>
             </button>
           );

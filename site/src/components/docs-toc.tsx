@@ -65,7 +65,7 @@ const DocsToc = ({ content }: { content: string }) => {
   }, [headings]);
 
   return (
-    <nav className="hidden lg:block">
+    <nav aria-label="Table of contents" className="hidden lg:block">
       <div className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto">
         <p className="mb-3 font-mono text-[10px] tracking-widest text-muted-foreground uppercase">
           On this page

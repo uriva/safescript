@@ -49,6 +49,16 @@ const MarkdownContent = ({ content }: { content: string }) => {
               </h3>
             );
           },
+          pre: ({ children, ...props }) => (
+            <pre tabIndex={0} {...props}>
+              {children}
+            </pre>
+          ),
+          table: ({ children, ...props }) => (
+            <div className="mb-5 overflow-x-auto" tabIndex={0}>
+              <table {...props}>{children}</table>
+            </div>
+          ),
         }}
       >
         {withoutTitle}

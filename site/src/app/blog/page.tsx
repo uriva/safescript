@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   title: "Blog | safescript",
   description:
     "Notes, benchmarks, and real-world rewrites in safescript.",
+  alternates: {
+    canonical: "/blog",
+  },
 };
 
 const BlogIndexPage = () => (
@@ -16,7 +19,7 @@ const BlogIndexPage = () => (
     <main className="flex-1">
       <div className="mx-auto max-w-4xl px-6 py-16 sm:px-8 sm:py-24 lg:px-12">
         <div className="mb-12 flex flex-col gap-3">
-          <span className="font-mono text-xs tracking-wider text-emerald-500 uppercase">
+          <span className="font-mono text-xs tracking-wider text-emerald-800 dark:text-emerald-500 uppercase">
             Blog
           </span>
           <h1 className="font-mono text-3xl font-bold tracking-tight sm:text-4xl">
@@ -49,7 +52,7 @@ const BlogIndexPage = () => (
                 ))}
               </div>
 
-              <h2 className="font-mono text-xl font-bold tracking-tight text-foreground transition-colors group-hover:text-emerald-500 sm:text-2xl">
+              <h2 className="font-mono text-xl font-bold tracking-tight text-foreground transition-colors group-hover:text-emerald-800 dark:text-emerald-500 sm:text-2xl">
                 {post.title}
               </h2>
 
@@ -66,7 +69,7 @@ const BlogIndexPage = () => (
                     <div className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
                       {m.label}
                     </div>
-                    <div className="mt-1 font-mono text-base font-bold text-emerald-500">
+                    <div className="mt-1 font-mono text-base font-bold text-emerald-800 dark:text-emerald-500">
                       {m.value}
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
@@ -76,7 +79,7 @@ const BlogIndexPage = () => (
                 ))}
               </div>
 
-              <div className="mt-5 font-mono text-xs text-emerald-500">
+              <div className="mt-5 font-mono text-xs text-emerald-800 dark:text-emerald-500">
                 Read post &rarr;
               </div>
             </Link>

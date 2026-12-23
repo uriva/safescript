@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { MarkdownContent } from "@/components/markdown-content";
 import { DocsToc } from "@/components/docs-toc";
+import { BenchmarksSection } from "@/components/benchmarks-section";
 import { ExplainerVideo } from "@/components/explainer-video";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { getVersion } from "@/lib/version";
@@ -109,6 +110,12 @@ const HeroSection = ({ version }: { version?: string }) => (
           >
             Case study: 2 TypeScript backends rewritten (-25% to -35% LOC) &rarr;
           </Link>
+          <a
+            href="#benchmarks"
+            className="inline-flex items-center gap-2 rounded-none border border-border bg-background/80 px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:border-emerald-500/40 hover:text-emerald-800 dark:hover:text-emerald-500"
+          >
+            Benchmarks: -38.3% LOC, 8/8 caught &darr;
+          </a>
         </div>
 
         {/* Title */}
@@ -1780,6 +1787,7 @@ const Page = () => {
       <main className="flex-1">
         <HeroSection version={version} />
         <ExplainerSection />
+        <BenchmarksSection />
         <LanguageShowcase />
         <InstallSection />
         <ProblemSection />

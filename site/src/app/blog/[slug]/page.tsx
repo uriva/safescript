@@ -25,8 +25,14 @@ export const generateMetadata = async ({
     openGraph: {
       title: post.title,
       description: post.subtitle,
+      url: `/blog/${post.slug}`,
       type: "article",
       publishedTime: post.date,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: post.title,
+      description: post.subtitle,
     },
   };
 };
@@ -101,12 +107,26 @@ const BlogPostPage = async ({
           <MarkdownContent content={post.content} />
 
           <div className="mt-16 border-t border-border pt-8">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
               <Link
                 href="/#docs"
                 className="inline-flex h-10 items-center gap-2 rounded-none border border-primary bg-primary px-5 font-mono text-xs text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Read the language docs
+              </Link>
+              <a
+                href="https://app.safescript.cc"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-5 font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/20"
+              >
+                Try SafeApp
+              </a>
+              <Link
+                href="/#benchmarks"
+                className="inline-flex h-10 items-center gap-2 rounded-none border border-border bg-background px-5 font-mono text-xs transition-colors hover:bg-muted"
+              >
+                See the benchmarks
               </Link>
               <a
                 href="/llms.txt"

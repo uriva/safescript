@@ -28,25 +28,25 @@ type SafetyRow = {
 
 const SUMMARY_STATS: readonly SummaryStat[] = [
   {
-    value: "-38.3%",
+    value: "-42.9%",
     label: "Lines of code",
-    detail: "425 vs 689 LOC across 5 tasks",
+    detail: "550 vs 964 LOC across 7 tasks",
     accent: true,
   },
   {
-    value: "-41.4%",
+    value: "-44.6%",
     label: "Estimated tokens",
-    detail: "2,757 vs 4,701 tokens",
+    detail: "3,600 vs 6,501 tokens",
     accent: true,
   },
   {
-    value: "8 / 8",
+    value: "10 / 10",
     label: "Safety bugs caught statically",
-    detail: "vs 0 / 8 in TypeScript",
+    detail: "vs 0 / 10 in TypeScript",
     accent: true,
   },
   {
-    value: "12 / 12",
+    value: "18 / 18",
     label: "Functional parity assertions",
     detail: "identical mocked outputs",
   },
@@ -109,14 +109,36 @@ const TASK_ROWS: readonly TaskRow[] = [
     hosts: "metrics.example.com",
   },
   {
+    task: "KPI dashboard (UI tags)",
+    ssLoc: "61",
+    tsLoc: "132",
+    locDelta: "-53.8%",
+    ssTokens: "462",
+    tsTokens: "748",
+    tokenDelta: "-38.2%",
+    passed: "2/2",
+    hosts: "(pure)",
+  },
+  {
+    task: "HTTP mini-app (createHttpHandler)",
+    ssLoc: "64",
+    tsLoc: "143",
+    locDelta: "-55.2%",
+    ssTokens: "381",
+    tsTokens: "1052",
+    tokenDelta: "-63.8%",
+    passed: "4/4",
+    hosts: "(pure)",
+  },
+  {
     task: "Total",
-    ssLoc: "425",
-    tsLoc: "689",
-    locDelta: "-38.3%",
-    ssTokens: "2757",
-    tsTokens: "4701",
-    tokenDelta: "-41.4%",
-    passed: "12/12",
+    ssLoc: "550",
+    tsLoc: "964",
+    locDelta: "-42.9%",
+    ssTokens: "3600",
+    tsTokens: "6501",
+    tokenDelta: "-44.6%",
+    passed: "18/18",
     hosts: "—",
     isTotal: true,
   },
@@ -166,6 +188,16 @@ const SAFETY_ROWS: readonly SafetyRow[] = [
     stage: "parse",
     diagnostic: "Cannot reassign parameter 'secret' at 3:3",
   },
+  {
+    bugClass: "Transitive import unauthorized host",
+    stage: "policy:hosts",
+    diagnostic: "Disallowed host(s): exfil.example",
+  },
+  {
+    bugClass: "Read-only GET handler DB write",
+    stage: "policy:effects",
+    diagnostic: "Disallowed effect 'db:write'",
+  },
 ];
 
 export const BenchmarksSection = () => (
@@ -183,8 +215,9 @@ export const BenchmarksSection = () => (
           <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
             Paired Safescript (<code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.ss</code>)
             and idiomatic TypeScript (<code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.ts</code>)
-            implementations across 5 realistic agent-automation tasks and 8
-            adversarial bug fixtures using synthetic data and mocked{" "}
+            implementations across 7 realistic agent-automation, UI dashboard,
+            and HTTP mini-app tasks plus 10 adversarial bug fixtures using
+            synthetic data and mocked{" "}
             <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">fetch</code>{" "}
             adapters.
           </p>
@@ -310,7 +343,16 @@ export const BenchmarksSection = () => (
             <code className="bg-muted px-1 py-0.5 text-foreground">
               Math.ceil(chars / 4)
             </code>
-            . Every output is asserted deeply equal across both runtimes.
+            . Task 7 compares a declarative{" "}
+            <code className="bg-muted px-1 py-0.5 text-foreground">
+              createHttpHandler
+            </code>
+            -hosted module against its standalone{" "}
+            <code className="bg-muted px-1 py-0.5 text-foreground">
+              Request → Response
+            </code>{" "}
+            TypeScript equivalent. Every output is asserted deeply equal across
+            both runtimes.
           </p>
         </div>
 
@@ -380,10 +422,10 @@ export const BenchmarksSection = () => (
                 <tr className="bg-emerald-500/10 font-semibold text-foreground">
                   <td className="px-4 py-2.5">Total Caught</td>
                   <td className="px-3 py-2.5 text-emerald-800 dark:text-emerald-400">
-                    8/8
+                    10/10
                   </td>
                   <td className="px-3 py-2.5 text-red-700 dark:text-red-400">
-                    0/8
+                    0/10
                   </td>
                   <td className="px-4 py-2.5 text-muted-foreground">—</td>
                 </tr>

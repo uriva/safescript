@@ -2,19 +2,25 @@ import { assertEquals } from "@std/assert";
 import {
   builtinRegistry,
   builtinUnaryFields,
+  bundleProgram,
   checkSignatureAgainstPolicy,
   computeSignature,
+  createHttpHandler,
+  createRuntime,
   hostAllowed,
+  hostOp,
   interpret,
   parse,
   tokenize,
 } from "../mod.ts";
-import type { ExecutionContext, Program } from "../mod.ts";
+import type { OpEntry, Program } from "../mod.ts";
 import { subscriptionRevenueWidget } from "./tasks/01_stripe_revenue.ts";
 import { routeGithubWebhook } from "./tasks/02_github_webhook_router.ts";
 import { handleTenantTickets } from "./tasks/03_crm_tenant_alert.ts";
 import { runQuotaAlertJob } from "./tasks/04_invoice_quota_alert.ts";
 import { rollupDailyMetrics } from "./tasks/05_metrics_rollup.ts";
+import { renderDashboard } from "./tasks/06_dashboard_ui.ts";
+import { createTsNotesHandler, type Note } from "./tasks/07_http_mini_app.ts";
 
 export type SizeMetrics = {
   readonly loc: number;
@@ -200,6 +206,7 @@ type TaskSpec = {
       readonly name: string;
       readonly ssArgs: Record<string, unknown>;
       readonly runTs: (fetchFn: typeof fetch) => Promise<unknown>;
+      readonly runSs?: () => Promise<unknown>;
       readonly makeFetch: () => typeof fetch;
       readonly expected: unknown;
     }[]
@@ -874,6 +881,435 @@ const buildTaskSpecs = (): readonly TaskSpec[] => [
       ]);
     },
   },
+  {
+    id: "06_dashboard_ui",
+    title: "KPI dashboard (UI tags)",
+    ssFile: "tasks/06_dashboard_ui.ss",
+    tsFile: "tasks/06_dashboard_ui.ts",
+    fnName: "renderDashboard",
+    cases: () => {
+      const noOpFetch = makeMockFetch(() =>
+        Promise.reject(new Error("unexpected fetch"))
+      );
+      const healthyOrders = [
+        {
+          id: "ord_002",
+          customer: "Northwind",
+          amountCents: 12900,
+          status: "paid",
+          plan: "pro",
+        },
+        {
+          id: "ord_001",
+          customer: "Acme Co",
+          amountCents: 24900,
+          status: "paid",
+          plan: "enterprise",
+        },
+        {
+          id: "ord_003",
+          customer: "Globex",
+          amountCents: 4900,
+          status: "pending",
+          plan: "starter",
+        },
+        {
+          id: "ord_004",
+          customer: "Initech",
+          amountCents: 3500,
+          status: "refunded",
+          plan: "starter",
+        },
+      ];
+      const highPendingOrders = [
+        {
+          id: "ord_010",
+          customer: "Umbrella",
+          amountCents: 15000,
+          status: "pending",
+          plan: "enterprise",
+        },
+      ];
+      return Promise.resolve([
+        {
+          name: "renders KPI stats, healthy badge, and sorted order table",
+          ssArgs: {
+            orgName: "Acme",
+            orders: healthyOrders,
+            alertThresholdCents: 10000,
+          },
+          runTs: () =>
+            Promise.resolve(renderDashboard("Acme", healthyOrders, 10000)),
+          makeFetch: () => noOpFetch,
+          expected: {
+            tag: "page",
+            title: "Acme Revenue",
+            subtitle: "2 paid · 1 pending · 1 refunded",
+            children: [
+              {
+                tag: "grid",
+                columns: 3,
+                children: [
+                  { tag: "stat", label: "Paid Revenue", value: "$378.00" },
+                  { tag: "stat", label: "Paid Orders", value: 2 },
+                  { tag: "stat", label: "Avg Order", value: "$189.00" },
+                ],
+              },
+              {
+                tag: "card",
+                title: "Recent Orders",
+                children: [
+                  {
+                    tag: "badge",
+                    attrs: { variant: "success" },
+                    children: ["Healthy"],
+                  },
+                  {
+                    tag: "table",
+                    columns: ["id", "customer", "plan", "status", "amount"],
+                    rows: [
+                      {
+                        id: "ord_001",
+                        customer: "Acme Co",
+                        plan: "enterprise",
+                        status: "paid",
+                        amount: "$249.00",
+                      },
+                      {
+                        id: "ord_002",
+                        customer: "Northwind",
+                        plan: "pro",
+                        status: "paid",
+                        amount: "$129.00",
+                      },
+                      {
+                        id: "ord_003",
+                        customer: "Globex",
+                        plan: "starter",
+                        status: "pending",
+                        amount: "$49.00",
+                      },
+                      {
+                        id: "ord_004",
+                        customer: "Initech",
+                        plan: "starter",
+                        status: "refunded",
+                        amount: "$35.00",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          name: "shows warning badge and $0.00 KPIs when no orders are paid",
+          ssArgs: {
+            orgName: "Acme",
+            orders: highPendingOrders,
+            alertThresholdCents: 10000,
+          },
+          runTs: () =>
+            Promise.resolve(renderDashboard("Acme", highPendingOrders, 10000)),
+          makeFetch: () => noOpFetch,
+          expected: {
+            tag: "page",
+            title: "Acme Revenue",
+            subtitle: "0 paid · 1 pending · 0 refunded",
+            children: [
+              {
+                tag: "grid",
+                columns: 3,
+                children: [
+                  { tag: "stat", label: "Paid Revenue", value: "$0.00" },
+                  { tag: "stat", label: "Paid Orders", value: 0 },
+                  { tag: "stat", label: "Avg Order", value: "$0.00" },
+                ],
+              },
+              {
+                tag: "card",
+                title: "Recent Orders",
+                children: [
+                  {
+                    tag: "badge",
+                    attrs: { variant: "warning" },
+                    children: ["Pending above threshold"],
+                  },
+                  {
+                    tag: "table",
+                    columns: ["id", "customer", "plan", "status", "amount"],
+                    rows: [
+                      {
+                        id: "ord_010",
+                        customer: "Umbrella",
+                        plan: "enterprise",
+                        status: "pending",
+                        amount: "$150.00",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ]);
+    },
+  },
+  {
+    id: "07_http_mini_app",
+    title: "HTTP mini-app (createHttpHandler)",
+    ssFile: "tasks/07_http_mini_app.ss",
+    tsFile: "tasks/07_http_mini_app.ts",
+    fnName: "routes",
+    cases: async () => {
+      const noOpFetch = makeMockFetch(() =>
+        Promise.reject(new Error("unexpected fetch"))
+      );
+      const ssSource = await readBenchFile("tasks/07_http_mini_app.ss");
+      const authHeaders = {
+        authorization: "Bearer dev-token-synthetic",
+        "content-type": "application/json",
+      };
+      const seedNotes = (): Note[] => [
+        {
+          id: "n_002",
+          title: "Rotate test token",
+          priority: "high",
+          createdBy: "admin",
+        },
+        {
+          id: "n_001",
+          title: "Draft launch note",
+          priority: "low",
+          createdBy: "admin",
+        },
+      ];
+      const makeSsHandler = (initial: readonly Note[]) => {
+        const db = new Map<string, Note>(initial.map((n) => [n.id, n]));
+        const runtime = createRuntime({
+          loadSource: (spec) =>
+            Promise.resolve({ path: `/bench/${spec}`, source: ssSource }),
+          ops: {
+            loadNote: hostOp({
+              emits: ["db:read"],
+              run: ({ id }: { id: string }) => {
+                const note = db.get(id);
+                return Promise.resolve(
+                  note ? { found: true, note } : { found: false },
+                );
+              },
+            }),
+            saveNote: hostOp({
+              emits: ["db:write"],
+              run: ({ note }: { note: Note }) => {
+                db.set(note.id, note);
+                return Promise.resolve({ ok: true });
+              },
+            }),
+            loadAllNotes: hostOp({
+              emits: ["db:read"],
+              run: () => Promise.resolve({ notes: [...db.values()] }),
+            }),
+          },
+        });
+        const handler = createHttpHandler({
+          runtime,
+          routesModule: { module: "07_http_mini_app.ss" },
+          authModule: { module: "07_http_mini_app.ss" },
+        });
+        return { handler, db };
+      };
+      const makeTsHandler = (initial: readonly Note[]) => {
+        const db = new Map<string, Note>(initial.map((n) => [n.id, n]));
+        const handler = createTsNotesHandler({
+          loadNote: (id) => Promise.resolve(db.get(id) ?? null),
+          saveNote: (note) => {
+            db.set(note.id, note);
+            return Promise.resolve();
+          },
+          loadAllNotes: () => Promise.resolve([...db.values()]),
+        });
+        return { handler, db };
+      };
+      const invokeOutcome = async (
+        handleRequest: (req: Request) => Promise<Response>,
+        req: Request,
+        db: ReadonlyMap<string, Note>,
+      ) => {
+        const res = await handleRequest(req);
+        return { status: res.status, body: await res.json(), count: db.size };
+      };
+      const policyCheck = await makeSsHandler([]).handler.verifyPolicies();
+      const policyViolations = policyCheck.flatMap((c) => c.violations);
+      return [
+        {
+          name: "verifies readOnly/host policies and rejects unauthorized POST",
+          ssArgs: {},
+          runSs: async () => {
+            if (policyViolations.length > 0) {
+              throw new Error(
+                `Policy violations: ${policyViolations.join("; ")}`,
+              );
+            }
+            const { handler, db } = makeSsHandler([]);
+            return await invokeOutcome(
+              handler.handleRequest,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                body: JSON.stringify({ title: "Hi", priority: "low" }),
+              }),
+              db,
+            );
+          },
+          runTs: async () => {
+            const { handler, db } = makeTsHandler([]);
+            return await invokeOutcome(
+              handler,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                body: JSON.stringify({ title: "Hi", priority: "low" }),
+              }),
+              db,
+            );
+          },
+          makeFetch: () => noOpFetch,
+          expected: {
+            status: 401,
+            body: { error: "unauthorized" },
+            count: 0,
+          },
+        },
+        {
+          name: "rejects invalid priority via bodySchema validation",
+          ssArgs: {},
+          runSs: async () => {
+            const { handler, db } = makeSsHandler([]);
+            return await invokeOutcome(
+              handler.handleRequest,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({ title: "Ship", priority: "urgent" }),
+              }),
+              db,
+            );
+          },
+          runTs: async () => {
+            const { handler, db } = makeTsHandler([]);
+            return await invokeOutcome(
+              handler,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({ title: "Ship", priority: "urgent" }),
+              }),
+              db,
+            );
+          },
+          makeFetch: () => noOpFetch,
+          expected: {
+            status: 400,
+            body: {
+              error: {
+                code: "validation_error",
+                message: "priority: must be one of low, medium, high",
+              },
+            },
+            count: 0,
+          },
+        },
+        {
+          name: "trims title, creates note, and persists to store",
+          ssArgs: {},
+          runSs: async () => {
+            const { handler, db } = makeSsHandler([]);
+            return await invokeOutcome(
+              handler.handleRequest,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({
+                  title: "  Ship v2  ",
+                  priority: "high",
+                }),
+              }),
+              db,
+            );
+          },
+          runTs: async () => {
+            const { handler, db } = makeTsHandler([]);
+            return await invokeOutcome(
+              handler,
+              new Request("http://localhost/notes/n_010", {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({
+                  title: "  Ship v2  ",
+                  priority: "high",
+                }),
+              }),
+              db,
+            );
+          },
+          makeFetch: () => noOpFetch,
+          expected: {
+            status: 201,
+            body: {
+              id: "n_010",
+              title: "Ship v2",
+              priority: "high",
+              createdBy: "admin",
+            },
+            count: 1,
+          },
+        },
+        {
+          name: "lists filtered notes in sorted order via read-only GET",
+          ssArgs: {},
+          runSs: async () => {
+            const { handler, db } = makeSsHandler(seedNotes());
+            return await invokeOutcome(
+              handler.handleRequest,
+              new Request("http://localhost/notes?priority=high", {
+                method: "GET",
+                headers: { authorization: "Bearer dev-token-synthetic" },
+              }),
+              db,
+            );
+          },
+          runTs: async () => {
+            const { handler, db } = makeTsHandler(seedNotes());
+            return await invokeOutcome(
+              handler,
+              new Request("http://localhost/notes?priority=high", {
+                method: "GET",
+                headers: { authorization: "Bearer dev-token-synthetic" },
+              }),
+              db,
+            );
+          },
+          makeFetch: () => noOpFetch,
+          expected: {
+            status: 200,
+            body: {
+              notes: [
+                {
+                  id: "n_002",
+                  title: "Rotate test token",
+                  priority: "high",
+                  createdBy: "admin",
+                },
+              ],
+              count: 1,
+            },
+            count: 2,
+          },
+        },
+      ];
+    },
+  },
 ];
 
 type AdversarialSpec = {
@@ -885,6 +1321,9 @@ type AdversarialSpec = {
   readonly allowedHosts?: readonly string[];
   readonly paramToSecret?: ReadonlyMap<string, string>;
   readonly hostsBySecret?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly bundleLocal?: boolean;
+  readonly readOnly?: boolean;
+  readonly hostOps?: Readonly<Record<string, OpEntry>>;
 };
 
 const adversarialSpecs: readonly AdversarialSpec[] = [
@@ -959,15 +1398,87 @@ const adversarialSpecs: readonly AdversarialSpec[] = [
     tsFile: "adversarial/08_param_reassignment.ts",
     fnName: "eraseTaint",
   },
+  {
+    id: "09_transitive_import_drift",
+    bugClass: "Transitive import unauthorized host",
+    ssFile: "adversarial/09_transitive_import_drift.ss",
+    tsFile: "adversarial/09_transitive_import_drift.ts",
+    fnName: "processOrder",
+    allowedHosts: ["api.stripe.com"],
+    bundleLocal: true,
+  },
+  {
+    id: "10_read_only_db_write",
+    bugClass: "Read-only GET handler DB write",
+    ssFile: "adversarial/10_read_only_db_write.ss",
+    tsFile: "adversarial/10_read_only_db_write.ts",
+    fnName: "getInvoice",
+    readOnly: true,
+    hostOps: {
+      saveAudit: hostOp({
+        emits: ["db:write"],
+        run: () => Promise.resolve({ ok: true }),
+      }),
+    },
+  },
 ];
+
+const loadLocalBenchSource = async (
+  spec: string,
+  fromPath: string,
+): Promise<{ path: string; source: string }> => {
+  const target = fromPath
+    ? new URL(spec, `file://${fromPath}`)
+    : new URL(spec, baseDir);
+  const source = await Deno.readTextFile(target);
+  return { path: target.pathname, source };
+};
 
 const checkAdversarialSs = async (
   spec: AdversarialSpec,
 ): Promise<{ caught: boolean; stage: string; detail: string }> => {
+  if (spec.readOnly) {
+    const src = await readBenchFile(spec.ssFile);
+    const runtime = createRuntime({
+      loadSource: () =>
+        Promise.resolve({ path: `/${spec.ssFile}`, source: src }),
+      ops: spec.hostOps,
+    });
+    const handler = createHttpHandler({
+      runtime,
+      routes: [
+        {
+          method: "GET",
+          path: "/invoices/:id",
+          module: spec.ssFile,
+          fn: spec.fnName,
+          readOnly: true,
+        },
+      ],
+    });
+    const checks = await handler.verifyPolicies();
+    const violations = checks.flatMap((c) => c.violations);
+    if (violations.length > 0) {
+      return {
+        caught: true,
+        stage: "policy:effects",
+        detail: violations.join("; "),
+      };
+    }
+    return { caught: false, stage: "none", detail: "not caught" };
+  }
+
   const src = await readBenchFile(spec.ssFile);
   let prog: Program;
   try {
-    prog = parseSs(src);
+    prog = spec.bundleLocal
+      ? (await bundleProgram(
+        spec.ssFile,
+        loadLocalBenchSource,
+        builtinUnaryFields,
+      ))
+        .program
+      : parseSs(src);
   } catch (err) {
     return {
       caught: true,
@@ -1059,12 +1570,11 @@ export const runBenchmarks = async (): Promise<BenchmarkReport> => {
       let ssOk = false;
       let tsOk = false;
       try {
-        const ctx: ExecutionContext = { fetch: c.makeFetch() };
-        const ssOut = await interpret(
+        const ssOut = c.runSs ? await c.runSs() : await interpret(
           prog,
           spec.fnName,
           c.ssArgs,
-          ctx,
+          { fetch: c.makeFetch() },
           builtinRegistry,
         );
         assertEquals(ssOut, c.expected);

@@ -7,15 +7,15 @@ required.
 
 ## 1. Critical Differences from JavaScript / TypeScript
 
-| Concept              | JS / TS (Rejected)              | Safescript (Valid)                                                                         |
-| :------------------- | :------------------------------ | :----------------------------------------------------------------------------------------- |
-| Variable assignment  | `const x = 1` / `let y = 2`     | `x = 1` (no `const`/`let`/`var`; semicolons optional)                                      |
-| Function declaration | `export async function f(x) {}` | `f = (x: number): number => { return x * 2 }` (no `async`/`await`/`export`)                |
-| HTTP requests        | `await fetch("https://...")`    | `httpRequest("https://api.com/path")` or `httpRequest({ host: "api.com", path: "/path" })` |
-| Loops                | `for (...)`, `while (...)`      | `map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`                              |
+| Concept              | JS / TS (Rejected)              | Safescript (Valid)                                                                           |
+| :------------------- | :------------------------------ | :------------------------------------------------------------------------------------------- |
+| Variable assignment  | `const x = 1` / `let y = 2`     | `x = 1` (no `const`/`let`/`var`; semicolons optional)                                        |
+| Function declaration | `export async function f(x) {}` | `f = (x: number): number => { return x * 2 }` (no `async`/`await`/`export`)                  |
+| HTTP requests        | `await fetch("https://...")`    | `httpRequest("https://api.com/path")` or `httpRequest({ host: "api.com", path: "/path" })`   |
+| Loops                | `for (...)`, `while (...)`      | `map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`                                |
 | Array methods        | `arr.map(x => x * 2)`           | `map((x) => x * 2, arr)` (top-level `map`/`filter`/`reduce`/`some`/`every`/`find`/`flatMap`) |
-| Dynamic host         | `httpRequest({ host: dynVar })` | `host` (or `url` in unary/object `httpRequest`) **must** be a string literal               |
-| Error handling       | `try { ... } catch (e) {}`      | Check `res.ok` / `res.status == 200` with `if` / `else if` / ternary                       |
+| Dynamic host         | `httpRequest({ host: dynVar })` | `host` (or `url` in unary/object `httpRequest`) **must** be a string literal                 |
+| Error handling       | `try { ... } catch (e) {}`      | Check `res.ok` / `res.status == 200` with `if` / `else if` / ternary                         |
 
 **Forbidden constructs:** `const`/`let`/`var`, `async`/`await`/`export`,
 `for`/`while`, recursion (direct or mutual), classes, `new`,
@@ -43,10 +43,10 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
 }
 ```
 
-- **Top-level value bindings (order-independent, pure):**
-  `maxRetries = 3`, `dayMs = 24 * 60 * 60 * 1000`, `monthMs = 30 * dayMs`.
-  Can reference other top-level bindings (cycles rejected) and be imported
-  across local `.ss` modules via `bundleProgram`.
+- **Top-level value bindings (order-independent, pure):** `maxRetries = 3`,
+  `dayMs = 24 * 60 * 60 * 1000`, `monthMs = 30 * dayMs`. Can reference other
+  top-level bindings (cycles rejected) and be imported across local `.ss`
+  modules via `bundleProgram`.
 - **Optional chaining & nullish coalescing:** `obj?.user?.email ?? "none"`,
   `arr?.[0]`.
 - **Higher-order iteration:** `map(fn, arr)` and `filter(fn, arr)` (1-arg
@@ -93,25 +93,37 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
 ## 3. Expressions, Strings, Spread & Iteration
 
 - **Literals:** `"double"`, `'single'`, `` `template ${expr}` ``, `42`, `3.14`,
-  `true`, `false`, `null`, `undefined`, `[1, 2]`, `{ a: 1, "$users": {}, $users: {}, shorthand }`.
-  (Special object keys like `"$users"` or `"Content-Type"` can be quoted or use
-  `$name` in object literals and `obj.$users` / `obj["$users"]` for access.)
+  `true`, `false`, `null`, `undefined`, `[1, 2]`,
+  `{ a: 1, "$users": {}, $users: {}, shorthand }`. (Special object keys like
+  `"$users"` or `"Content-Type"` can be quoted or use `$name` in object literals
+  and `obj.$users` / `obj["$users"]` for access.)
 - **String interpolation & `+`:**
   - Template literals `` `/users/${userId}?page=${page}` `` safely coerce
     strings, numbers, booleans, and nullish values (and throw `TypeError` on
     objects/arrays—use `jsonStringify(obj)` for JSON).
   - `+` adds numbers or concatenates strings with primitives (`"Order #" + 42`).
 - **Object & Array spread, computed keys & destructuring:**
-  - Object spread & computed keys: `nextState = { ...state, [key]: val, count: state.count + 1 }`
+  - Object spread & computed keys:
+    `nextState = { ...state, [key]: val, count: state.count + 1 }`
   - Array spread: `nextItems = [...state.items, newItem]`
-  - Destructuring in assignments & params: `[k, v] = pair`, `{ id, name: label } = user`,
-    `map(([k, v]) => [k, v * 2], Object.entries(obj))`, `map(({ id, name }) => ..., users)`
-- **UI tag expressions (desugars statically to `{ tag, attrs, on, children }`):**
-  - Supports HTML tags (`<form onSubmit={add}>`, `<input name="company" required />`), built-in UI primitives (`<Card title="CRM">`, `<Table rows={items} />`, `<Stat label="MRR" value="$12k" />`, `<Badge variant="success">Won</Badge>`), fragments (`<>...</>`), `{/* comments */}`, `{...spread}`, and non-recursive user-defined Capitalized components.
-  - Functions support both block bodies (`f = (x) => { return x }`) and expression bodies (`f = (x) => (<Card>{x}</Card>)`).
+  - Destructuring in assignments & params: `[k, v] = pair`,
+    `{ id, name: label } = user`,
+    `map(([k, v]) => [k, v * 2], Object.entries(obj))`,
+    `map(({ id, name }) => ..., users)`
+- **UI tag expressions (desugars statically to
+  `{ tag, attrs, on, children }`):**
+  - Supports HTML tags (`<form onSubmit={add}>`,
+    `<input name="company" required />`), built-in UI primitives
+    (`<Card title="CRM">`, `<Table rows={items} />`,
+    `<Stat label="MRR" value="$12k" />`,
+    `<Badge variant="success">Won</Badge>`), fragments (`<>...</>`),
+    `{/* comments */}`, `{...spread}`, and non-recursive user-defined
+    Capitalized components.
+  - Functions support both block bodies (`f = (x) => { return x }`) and
+    expression bodies (`f = (x) => (<Card>{x}</Card>)`).
 - **Operators (low → high precedence):** `cond ? a : b`, `??`, `||`, `&&`,
-  `== != < > <= >=`, `+ -`, `* / %`, `-x !x typeof x`, `obj.field` / `obj?.field` /
-  `arr[i]` / `arr?.[i]`.
+  `== != < > <= >=`, `+ -`, `* / %`, `-x !x typeof x`, `obj.field` /
+  `obj?.field` / `arr[i]` / `arr?.[i]`.
 - **String & Array dot helpers:**
   - `.length` on arrays and strings
   - String methods: `s.slice(start, end?)` / `s.substring(...)`,
@@ -123,10 +135,12 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
   - Standard globals: `JSON.parse(s)`, `JSON.stringify(v)`, `Object.keys(o)`,
     `Object.values(o)`, `Object.entries(o)`, `Object.fromEntries(pairs)`,
     `Array.isArray(x)`, `Math.floor/ceil/round/abs/min/max/pow`
-- **Iteration (`map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`, `sortBy`):**
+- **Iteration (`map`, `filter`, `reduce`, `some`, `every`, `find`, `flatMap`,
+  `sortBy`):**
   - `map(fn, array)` — parallel transform (`(el) => ...` or `(el, idx) => ...`);
     also valid as a void statement (`map((x) => sendHook(x), items)`)
-  - `filter(fn, array)` — parallel predicate (`(el) => ...` or `(el, idx) => ...`)
+  - `filter(fn, array)` — parallel predicate (`(el) => ...` or
+    `(el, idx) => ...`)
   - `reduce(fn, initial, array)` — sequential 2-arg fold (`(acc, el) => ...`)
   - `some(fn, array)`, `every(fn, array)`, `find(fn, array)`,
     `flatMap(fn, array)`, `sortBy(fn, array)` — desugared at parse time onto
@@ -156,17 +170,18 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `0`. Other transport failures (DNS, TLS, connection reset) return `ok: false`
   with the network error message instead of throwing. Always check
   `if (!res.ok) { return { error: res.status, body: res.body } }` before calling
-  `jsonParse(res.body)` so timeouts and 5xx pages return structured
-  diagnostics. Hosts may also configure `ExecutionContext.hostHeaders` to inject
-  per-host auth headers strictly on exact declared `host` matches (skipped on
-  `subdomain` and merged after caller headers). **Multi-host scripts with
-  different secrets:** an `if (resA.status != 200) { return ... }` branch
+  `jsonParse(res.body)` so timeouts and 5xx pages return structured diagnostics.
+  Hosts may also configure `ExecutionContext.hostHeaders` to inject per-host
+  auth headers strictly on exact declared `host` matches (skipped on `subdomain`
+  and merged after caller headers). **Multi-host scripts with different
+  secrets:** an `if (resA.status != 200) { return ... }` branch
   control-flow-taints all later statements in `dataFlow` with `resA`'s secret,
   blocking subsequent `httpRequest` calls to a different host under full
   non-interference policies. Either issue independent `httpRequest` calls to all
-  hosts *before* branching on status codes and join the parsed results in
-  memory, guard with `assert({ condition: resA.status == 200, message: "..." })`,
-  or inspect `Signature.explicitDataFlow` when checking direct value flow.
+  hosts _before_ branching on status codes and join the parsed results in
+  memory, guard with
+  `assert({ condition: resA.status == 200, message: "..." })`, or inspect
+  `Signature.explicitDataFlow` when checking direct value flow.
 - `assert` **(unary `condition`)**: `assert(x == 42)` or
   `assert({ condition: x == 42, message: "bad x" })` → `{ ok: true }`.
 - `doc`: `doc({ text: "Module docs" })` or
@@ -186,7 +201,8 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `"string" | "number" | "boolean" | "array" | "object" | "null" | "undefined"`.
 - `toString` **(unary `value`)**: converts primitive/nullish value to `string`
   (throws on object/array).
-- `len` / `length` **(unary `value`)**: `len(arrOrStr)` or `length(arrOrStr)` → `number` (or `x.length`).
+- `len` / `length` **(unary `value`)**: `len(arrOrStr)` or `length(arrOrStr)` →
+  `number` (or `x.length`).
 - `objectKeys` / `keys` **(unary `obj`)**: `keys(obj)` → `string[]`.
 - `objectValues` / `values` **(unary `obj`)**: `values(obj)` /
   `Object.values(obj)` → `any[]`.
@@ -240,11 +256,11 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `{ encoded: string }`.
 - `base64urlDecode` **(unary `encoded`)**: `base64urlDecode(b64)` →
   `{ text: string }` (UTF-8; lossy for arbitrary bytes).
-- `base64Encode` **(unary `text`)**: `base64Encode(str)` →
-  `{ encoded: string }` (standard base64).
+- `base64Encode` **(unary `text`)**: `base64Encode(str)` → `{ encoded: string }`
+  (standard base64).
 - `base64Decode` **(unary `encoded`)**: `base64Decode(b64)` →
-  `{ ok: boolean, text: string, error: string }` (standard or URL-safe
-  alphabet; non-throwing, fails on invalid UTF-8).
+  `{ ok: boolean, text: string, error: string }` (standard or URL-safe alphabet;
+  non-throwing, fails on invalid UTF-8).
 - `base64DecodedSize` **(unary `encoded`)**: `base64DecodedSize(b64)` →
   `{ ok: boolean, bytes: number, error: string }` (decoded byte length without
   UTF-8 decoding; use for binary size checks).
@@ -264,8 +280,8 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `arr.reverse()` → non-mutating reversed copy.
 - `arraySortBy` **(pos `items, keys`)**: stable deterministic sort by parallel
   keys (prefer `sortBy((x) => [-x.score, x.name], arr)`).
-- `range` **(pos `start, end?`)**: `range(n)` → `[0..n-1]`,
-  `range(start, end)` → `[start..end-1]` (bounded).
+- `range` **(pos `start, end?`)**: `range(n)` → `[0..n-1]`, `range(start, end)`
+  → `[start..end-1]` (bounded).
 - `arrayJoin` / `join` **(unary `array`, pos `array, delimiter?`)**:
   `join(arr, ", ")` or `arr.join(", ")` → `string`.
 
@@ -276,31 +292,45 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   default or `"hex"`).
 - `hmacSha256`: `hmacSha256({ key, data, encoding?, keyEncoding? })` →
   `{ signature: string }`. `encoding` is `"hex"` (default), `"base64"`, or
-  `"base64url"`. `keyEncoding` is `"utf8"` (default) or `"base64"` (for
-  secrets encoded as base64, e.g. Svix).
+  `"base64url"`. `keyEncoding` is `"utf8"` (default) or `"base64"` (for secrets
+  encoded as base64, e.g. Svix).
 - `timingSafeEqual`: `timingSafeEqual({ a, b })` → `{ equal: boolean }`
   (constant-time comparison; hashes both inputs before comparing).
 - **Hybrid Post-Quantum (recommended):**
-  - `generateHybridKemKeyPair()` → `{ publicKey: string, privateKey: string }` (`X25519 + ML-KEM-768`, marks `env:randomBytes`).
-  - `hybridKemPublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
-  - `hybridKemEncapsulate` **(unary `publicKey`)**: `hybridKemEncapsulate({ publicKey, salt?, info? })` → `{ ciphertext: string, sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM key; marks `env:randomBytes`).
-  - `hybridKemDecapsulate({ ciphertext, privateKey, salt?, info? })` → `{ sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM key).
-  - `generateHybridSignKeyPair()` → `{ publicKey: string, privateKey: string }` (`Ed25519 + ML-DSA-65`, marks `env:randomBytes`).
-  - `hybridSignPublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `generateHybridKemKeyPair()` → `{ publicKey: string, privateKey: string }`
+    (`X25519 + ML-KEM-768`, marks `env:randomBytes`).
+  - `hybridKemPublicFromPrivate` **(unary `privateKey`)** →
+    `{ publicKey: string }`.
+  - `hybridKemEncapsulate` **(unary `publicKey`)**:
+    `hybridKemEncapsulate({ publicKey, salt?, info? })` →
+    `{ ciphertext: string, sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM
+    key; marks `env:randomBytes`).
+  - `hybridKemDecapsulate({ ciphertext, privateKey, salt?, info? })` →
+    `{ sharedKey: string }` (HKDF-SHA-256 256-bit AES-GCM key).
+  - `generateHybridSignKeyPair()` → `{ publicKey: string, privateKey: string }`
+    (`Ed25519 + ML-DSA-65`, marks `env:randomBytes`).
+  - `hybridSignPublicFromPrivate` **(unary `privateKey`)** →
+    `{ publicKey: string }`.
   - `hybridSign({ data, privateKey })` → `{ signature: string }`.
-  - `hybridVerify({ data, signature, publicKey })` → `{ valid: boolean }` (non-throwing; requires both Ed25519 and ML-DSA-65 verification to succeed).
+  - `hybridVerify({ data, signature, publicKey })` → `{ valid: boolean }`
+    (non-throwing; requires both Ed25519 and ML-DSA-65 verification to succeed).
 - **Symmetric AES-GCM:**
   - `aesGenerateKey()` → `{ key: string }`.
   - `aesEncrypt({ plaintext, key })` → `{ ciphertext: string, iv: string }`.
   - `aesDecrypt({ ciphertext, iv, key })` → `{ plaintext: string }`.
-  - `tryAesDecrypt({ ciphertext, iv, key })` → `{ ok: boolean, plaintext: string, error: string }` (non-throwing AES-GCM decrypt).
+  - `tryAesDecrypt({ ciphertext, iv, key })` →
+    `{ ok: boolean, plaintext: string, error: string }` (non-throwing AES-GCM
+    decrypt).
 - **Classical (backward compatibility):**
   - `generateEd25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
-  - `ed25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
+  - `ed25519PublicFromPrivate` **(unary `privateKey`)** →
+    `{ publicKey: string }`.
   - `ed25519Sign({ data, privateKey })` → `{ signature: string }`.
   - `generateX25519KeyPair()` → `{ publicKey: string, privateKey: string }`.
-  - `x25519PublicFromPrivate` **(unary `privateKey`)** → `{ publicKey: string }`.
-  - `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })` → `{ derivedKey: string }`.
+  - `x25519PublicFromPrivate` **(unary `privateKey`)** →
+    `{ publicKey: string }`.
+  - `x25519DeriveKey({ myPrivateKey, theirPublicKey, salt, info })` →
+    `{ derivedKey: string }`.
 - **Sources:**
   - `timestamp()` → `{ timestamp: number }` (ms; marks `env:timestamp`).
   - `randomBytes` **(unary `length`)**: `randomBytes(32)` or
@@ -310,15 +340,131 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   - `dateIso` **(unary `ms`)**: `dateIso(ms)` →
     `{ ok: boolean, iso: string, error: string }` (ISO 8601 string).
 
-## 5. Testing (`override`), Imports, Signatures & Hosting
+## 5. UI Tags (Declarative Mini-Apps & Dashboards)
+
+UI tag expressions desugar statically at parse time into plain objects
+(`{ tag, ...topFields, attrs?, on?, children? }`) with lowercased `tag` names,
+full static taint tracking, and clean JS/TS transpilation:
+
+```safescript
+HealthBadge = (props: { ok: boolean }) => (
+  props.ok
+    ? <Badge variant="success">Healthy</Badge>
+    : <Badge variant="warning">Attention</Badge>
+)
+
+render = (orders: { id: string, amount: number }[], save: string) => (
+  <Page title="Revenue" subtitle="Last 24h">
+    <Grid columns={2}>
+      <Stat label="Orders" value={orders.length} />
+      <HealthBadge ok={orders.length > 0} />
+    </Grid>
+    <Card title="Recent Orders">
+      <Table columns={["id", "amount"]} rows={orders} />
+    </Card>
+  </Page>
+)
+```
+
+- **Promoted top-level fields:** `columns`, `rows`, `props`, and `rawHtml` on
+  any tag; `title` and `subtitle` on `<Page>` / `<Card>`; `label` and `value` on
+  `<Stat>`; `html` and `content` on `<raw_html>` / `<rawHtml>` / `<html>`. Other
+  attrs live under `attrs` (`className` → `attrs.class`, `htmlFor` →
+  `attrs.for`, bare boolean attrs like `required` → `true`).
+- **Events (`on`):** Attributes matching `on[A-Z]*` or `on-*` map to
+  `on: { submit: "add" }`. Passing a bare top-level identifier
+  (`onSubmit={add}`) emits its string name; inline arrow functions
+  (`onSubmit={() => ...}`) are rejected at parse time.
+- **Fragments, spread & comments:** `<>...</>` / `<Fragment>...</Fragment>`
+  desugar to arrays of children. `{/* comment */}` and `{...sharedAttrs}` are
+  supported.
+- **Custom components:** Capitalized user-defined functions (e.g.
+  `<HealthBadge ok={true} />`) are expanded statically (recursive cycles are
+  rejected at parse time). Single-parameter components receive packed attrs
+  (plus `children` when present) as that parameter when not passed directly or
+  when using spread.
+- **Expression bodies:** UI components often omit braces:
+  `CardView = (title) => (<Card title={title} />)`.
+
+## 6. Host Runtime (`createRuntime` & `createHttpHandler`)
+
+Embed `.ss` modules in Deno, Node, or browser hosts with static policy
+verification before serving traffic:
+
+```ts
+import {
+  createGuardOps,
+  createHttpHandler,
+  createRuntime,
+  hostOp,
+  secretOp,
+} from "@uri/safescript";
+
+const guards = createGuardOps();
+const runtime = createRuntime({
+  loadSource: async (spec, fromPath) => ({
+    path: fromPath
+      ? new URL(spec, `file://${fromPath}`).pathname
+      : `/app/${spec}`,
+    source: await Deno.readTextFile(`./app/${spec}`),
+  }),
+  ops: {
+    ...guards.ops,
+    getSecret: secretOp(["SIGNING_KEY"], (k) => Deno.env.get(k)),
+    saveNote: hostOp({
+      emits: ["db:write"],
+      run: async ({ note }) => ({ ok: true }),
+    }),
+  },
+});
+
+const { handleRequest, verifyPolicies } = createHttpHandler({
+  runtime,
+  routesModule: { module: "routes.ss" }, // exports routes = () => [...]
+  authModule: { module: "auth.ss" }, // exports authorize = (headers) => ...
+  withLock: guards.withKeyedLock,
+  healthPath: "/health",
+  cors: true,
+});
+
+const violations = (await verifyPolicies()).flatMap((r) => r.violations);
+if (violations.length > 0) throw new Error(violations.join("\n"));
+```
+
+- **`createRuntime(config)`:** Takes
+  `{ loadSource, ops?, getFetch?, getHostHeaders?, maxSteps? }`. Returns
+  `{ registry, unaryFields, load, clearCache, run, signature, verifyPolicies }`.
+  `load` bundles local unpinned imports (`./shared.ss`) via `bundleProgram`.
+- **`hostOp(spec)` / `secretOp(allowlist, readSecret)`:** Wrap host capabilities
+  with static `hosts` and `emits` labels (`secret:<NAME>`, `db:write`, etc.).
+  `secretOp` requires a static string secret name.
+- **`createGuardOps()`:** Provides concurrency-safe `ops.markReplay`,
+  `ops.checkRateLimit`, `withKeyedLock(key, fn)`, and `reset()`.
+- **`createHttpHandler(config)`:** Takes
+  `{ runtime, routes?, routesModule?, authModule?, authenticate?, withLock?, healthPath?, cors?, defaultHeaders?, notFound?, formatValidationError?, extraPolicies?, secretHostAllowlist? }`.
+  - **Route fields:**
+    `{ method, path, module, fn, auth?, rawBody?, bodySchema?, lock?, lockKey?, hosts?, secrets?, readOnly? }`.
+  - **Declarative `bodySchema`:** Per-field rules supporting `type`
+    (`"string" | "number" | "boolean" | "array" | "object"`), `required`,
+    `nullable`, `trim`, `min`, `max`, `positive`, `nonnegative`, `enum`, and
+    `pattern`. Returns `400` with `{ error: { code, message } }` on failure.
+  - **Handler inputs:** `.ss` route handlers receive
+    `{ params, query, headers, body, jsonError, origin, pathname, ...authContext }`
+    and return `{ status, body?, text?, headers? }`.
+  - **Static `verifyPolicies()`:** Checks every route's `hosts`, `secrets`,
+    `explicitDataFlow` (secret→host allowlist), and enforces
+    `disallowedEffects: ["db:write"]` when `readOnly: true` — including across
+    transitive local imports.
+
+## 7. Testing (`override`), Imports, Signatures & CLI
 
 - **Mocking ops or functions with `override` & cached test runs:**
   `override(targetFn, { httpRequest: mockHttp })` returns a rewritten DAG where
   `httpRequest` (even inside transitive callees) is replaced by `mockHttp`. Run
   zero-arg test functions with `safescript test [file.ss]` (`--no-cache`,
   `--cache-file <path>`). Passing deterministic tests (zero hosts, zero
-  `envReads`, zero effects) are cached per-test in
-  `.safescript/test-cache.json` by normalized transitive closure hash.
+  `envReads`, zero effects) are cached per-test in `.safescript/test-cache.json`
+  by normalized transitive closure hash.
 - **Local multi-file imports (`bundleProgram`):**
   `import { helper, defaultLimit } from "./shared.ss"` bundles local `.ss`
   modules with collision-safe module isolation and imported top-level bindings.
@@ -326,15 +472,46 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `import helper from "https://example.com/mod.ss" perms { hosts: ["api.example.com"] } hash "sha256:..."`
   (Note: host environments that expose skill functions directly as tools disable
   `import` inside inline `run_safescript` calls.)
-- **Static signatures & policy verification:**
-  `computeSignature` returns `hosts`, `envReads`, `effects` (all `emits` labels,
-  including void calls like `db:write` or `secret:KEY`), `dataFlow` (full
-  non-interference including 1-bit `if`-branch control-flow taint), and
-  `explicitDataFlow` (direct value flow only).
-- **Host runtime helpers & CLI check:**
-  `hostOp`, `secretOp`, `createGuardOps`, `createRuntime`, and
-  `createHttpHandler` (with declarative `bodySchema` validation, `text`
-  responses, `cors`, `defaultHeaders`, and startup static policy checks) let
-  TypeScript/Deno/browser hosts embed `.ss` modules cleanly. Use
-  `safescript check [--syntax-only] <file.ss>...` to type-check and verify
-  modules from the CLI (with file-attributed errors across bundled imports).
+- **Static signatures & policy verification:** `computeSignature` returns
+  `hosts`, `envReads`, `effects` (all `emits` labels, including void calls like
+  `db:write` or `secret:KEY`), `dataFlow` (full non-interference including 1-bit
+  `if`-branch control-flow taint), and `explicitDataFlow` (direct value flow
+  only).
+- **CLI check:** Use `safescript check [--syntax-only] <file.ss>...` to
+  type-check and verify modules from the CLI (with file-attributed errors across
+  bundled imports).
+
+## 8. Top Agent Mistakes to Avoid
+
+1. **Calling `fetch(...)` instead of `httpRequest(...)`** — `fetch` is rejected
+   at parse time. Use `httpRequest("https://...")` or
+   `httpRequest({ host, path })`.
+2. **Writing JS keywords or loops** — `const`, `let`, `var`, `async`, `await`,
+   `export`, `for`, `while`, `try`/`catch`, `throw`, `new`, `class`, and
+   recursion are all rejected. Use bare assignments (`x = 1`) and
+   `map`/`filter`/`reduce`/`some`/`every`/`find`/`flatMap`/`sortBy`.
+3. **Using array methods instead of top-level HOFs** — write
+   `map((x) => x * 2, arr)`, not `arr.map((x) => x * 2)`.
+4. **Reassigning parameters or outer variables** — `param = ...` or mutating an
+   outer binding inside a lambda fails parse-time taint integrity checks. Bind a
+   new variable name instead.
+5. **Passing dynamic hosts or mismatched `host`/`url`** — `host` and `url` on
+   `httpRequest` must be string literals, and their hostnames must match.
+6. **Passing inline arrow functions in UI tag events** — `onSubmit={() => ...}`
+   is rejected. Define a named handler and pass `onSubmit={handleSubmit}`.
+7. **Interpolating objects/arrays in template literals** — `` `${obj}` `` throws
+   `TypeError`. Use `jsonStringify(obj)`.
+8. **Skipping `res.ok` / `tryJsonParse` checks** — check
+   `if (!res.ok || res.status != 200)` before parsing `res.body`, and use
+   `tryJsonParse(raw)` for untrusted JSON.
+9. **Branching on host A's response before calling host B** — under full
+   non-interference (`dataFlow`), an `if (resA.status != 200)` branch taints
+   later calls to other hosts. Issue independent `httpRequest` calls before
+   branching, or inspect `explicitDataFlow` when appropriate.
+10. **Calling ops with `db:write` inside `readOnly: true` routes** —
+    `verifyPolicies()` statically rejects `GET` routes marked `readOnly: true`
+    if any direct or transitive call emits `db:write`.
+11. **Forgetting `return` in block bodies or named args for defaults** — block
+    functions (`{ ... }`) must include `return`, and functions with default
+    parameter values must be called with named object args
+    (`formatLead({ lead: l })`).

@@ -115,7 +115,7 @@ const BlogPostPage = async ({
           <div className="mt-16 border-t border-border pt-8">
             <div className="flex flex-wrap items-center gap-3">
               <Link
-                href="/#docs"
+                href="/docs"
                 className="inline-flex h-10 items-center gap-2 rounded-none border border-primary bg-primary px-5 font-mono text-xs text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Read the language docs

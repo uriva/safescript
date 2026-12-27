@@ -1,3 +1,5 @@
+"use client";
+
 import * as React from "react";
 
 type SummaryStat = {
@@ -41,13 +43,13 @@ const SUMMARY_STATS: readonly SummaryStat[] = [
   },
   {
     value: "10 / 10",
-    label: "Safety bugs caught statically",
+    label: "Safety bugs caught",
     detail: "vs 0 / 10 in TypeScript",
     accent: true,
   },
   {
     value: "18 / 18",
-    label: "Functional parity assertions",
+    label: "Parity assertions",
     detail: "identical mocked outputs",
   },
 ];
@@ -174,8 +176,7 @@ const SAFETY_ROWS: readonly SafetyRow[] = [
   {
     bugClass: "Unbounded while loop",
     stage: "parse",
-    diagnostic:
-      "Safescript does not support 'while' loops at 3:3. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.",
+    diagnostic: "Safescript does not support 'while' loops — use map/filter/reduce",
   },
   {
     bugClass: "Declared host vs URL smuggling",
@@ -200,268 +201,196 @@ const SAFETY_ROWS: readonly SafetyRow[] = [
   },
 ];
 
-export const BenchmarksSection = () => (
-  <section id="benchmarks" className="scroll-mt-14 border-b border-border">
-    <div className="mx-auto max-w-5xl px-6 py-16 sm:px-8 sm:py-20 lg:px-12">
-      <div className="flex min-w-0 flex-col gap-10">
-        {/* Heading */}
-        <div className="flex flex-col gap-3">
-          <span className="font-mono text-xs tracking-widest text-emerald-800 dark:text-emerald-500 uppercase">
-            Reproducible benchmarks
-          </span>
-          <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
-            Smaller code. Zero missed safety bugs.
-          </h2>
-          <p className="max-w-2xl text-base leading-relaxed text-muted-foreground">
-            Paired Safescript (<code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.ss</code>)
-            and idiomatic TypeScript (<code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">.ts</code>)
-            implementations across 7 realistic agent-automation, UI dashboard,
-            and HTTP mini-app tasks plus 10 adversarial bug fixtures using
-            synthetic data and mocked{" "}
-            <code className="bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">fetch</code>{" "}
-            adapters.
-          </p>
-        </div>
+export const BenchmarksSection = () => {
+  const [tab, setTab] = React.useState<"safety" | "size">("safety");
 
-        {/* Summary stat cards */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {SUMMARY_STATS.map((stat) => (
-            <div
-              key={stat.label}
-              className="min-w-0 rounded-none border border-border bg-card/50 p-4 sm:p-5"
-            >
+  return (
+    <section id="benchmarks" className="scroll-mt-14 border-b border-border">
+      <div className="mx-auto max-w-5xl px-6 py-14 sm:px-8 sm:py-16 lg:px-12">
+        <div className="flex min-w-0 flex-col gap-7">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-col gap-1.5">
+              <span className="font-mono text-xs tracking-widest text-emerald-800 dark:text-emerald-500 uppercase">
+                Reproducible benchmarks
+              </span>
+              <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
+                Smaller code. Zero missed safety bugs.
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-xs">
+              <code className="border border-border bg-card px-2.5 py-1.5 text-emerald-800 dark:text-emerald-400">
+                deno task bench
+              </code>
+              <a
+                href="https://github.com/uriva/safescript/tree/main/benchmarks"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="border border-border bg-background px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Source ↗
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {SUMMARY_STATS.map((stat) => (
               <div
-                className={`font-mono text-2xl font-bold tracking-tight sm:text-3xl ${
-                  stat.accent
-                    ? "text-emerald-800 dark:text-emerald-500"
-                    : "text-foreground"
+                key={stat.label}
+                className="min-w-0 rounded-none border border-border bg-card/50 p-4"
+              >
+                <div
+                  className={`font-mono text-2xl font-bold tracking-tight sm:text-3xl ${
+                    stat.accent
+                      ? "text-emerald-800 dark:text-emerald-500"
+                      : "text-foreground"
+                  }`}
+                >
+                  {stat.value}
+                </div>
+                <div className="mt-1 font-mono text-xs font-semibold text-foreground">
+                  {stat.label}
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                  {stat.detail}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setTab("safety")}
+                className={`cursor-pointer border px-3 py-1.5 font-mono text-xs transition-colors ${
+                  tab === "safety"
+                    ? "border-emerald-500/50 bg-emerald-500/15 font-semibold text-emerald-800 dark:text-emerald-400"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
                 }`}
               >
-                {stat.value}
-              </div>
-              <div className="mt-1.5 font-mono text-xs font-semibold text-foreground">
-                {stat.label}
-              </div>
-              <div className="mt-1 font-mono text-[11px] leading-snug text-muted-foreground">
-                {stat.detail}
-              </div>
+                Adversarial safety matrix (10/10)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("size")}
+                className={`cursor-pointer border px-3 py-1.5 font-mono text-xs transition-colors ${
+                  tab === "size"
+                    ? "border-emerald-500/50 bg-emerald-500/15 font-semibold text-emerald-800 dark:text-emerald-400"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Code size vs TypeScript (7 tasks)
+              </button>
             </div>
-          ))}
-        </div>
 
-        {/* Functional & code-size table */}
-        <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">
-              01
-            </span>
-            <h3 className="font-mono text-xs font-semibold tracking-wider uppercase">
-              Functional &amp; code-size comparison
-            </h3>
-          </div>
-          <div
-            tabIndex={0}
-            aria-label="Functional and code-size benchmark comparison table"
-            className="min-w-0 overflow-x-auto rounded-none border border-border"
-          >
-            <table className="w-full min-w-[700px] border-collapse text-left font-mono text-xs">
-              <thead>
-                <tr
-                  className="border-b border-border text-foreground"
-                  style={{ background: "var(--sig-bar-bg)" }}
-                >
-                  <th className="px-4 py-3 font-semibold">Task</th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    SS LOC
-                  </th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    TS LOC
-                  </th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    LOC Δ
-                  </th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    SS ~Tok
-                  </th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    TS ~Tok
-                  </th>
-                  <th className="px-3 py-3 text-right font-semibold whitespace-nowrap">
-                    Token Δ
-                  </th>
-                  <th className="px-3 py-3 text-center font-semibold whitespace-nowrap">
-                    Passed
-                  </th>
-                  <th className="px-4 py-3 font-semibold">Verified Hosts</th>
-                </tr>
-              </thead>
-              <tbody
-                className="divide-y divide-border"
-                style={{ background: "var(--sig-bg)" }}
+            {tab === "safety" ? (
+              <div
+                tabIndex={0}
+                aria-label="Static safety benchmark matrix table"
+                className="min-w-0 overflow-x-auto rounded-none border border-border"
               >
-                {TASK_ROWS.map((row) => (
-                  <tr
-                    key={row.task}
-                    className={
-                      row.isTotal
-                        ? "bg-emerald-500/10 font-semibold text-foreground"
-                        : "text-foreground/90"
-                    }
+                <table className="w-full min-w-[660px] border-collapse text-left font-mono text-xs">
+                  <thead>
+                    <tr
+                      className="border-b border-border text-foreground"
+                      style={{ background: "var(--sig-bar-bg)" }}
+                    >
+                      <th className="px-4 py-2.5 font-semibold">Bug Class</th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                        Safescript
+                      </th>
+                      <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                        TypeScript
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">Diagnostic</th>
+                    </tr>
+                  </thead>
+                  <tbody
+                    className="divide-y divide-border"
+                    style={{ background: "var(--sig-bg)" }}
                   >
-                    <td className="px-4 py-2.5">{row.task}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {row.ssLoc}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                      {row.tsLoc}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-emerald-800 dark:text-emerald-400">
-                      {row.locDelta}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {row.ssTokens}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                      {row.tsTokens}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-emerald-800 dark:text-emerald-400">
-                      {row.tokenDelta}
-                    </td>
-                    <td className="px-3 py-2.5 text-center tabular-nums">
-                      {row.passed}
-                    </td>
-                    <td className="px-4 py-2.5 text-[11px] text-muted-foreground">
-                      {row.hosts}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
-            Non-blank, non-comment LOC. Estimated tokens use{" "}
-            <code className="bg-muted px-1 py-0.5 text-foreground">
-              Math.ceil(chars / 4)
-            </code>
-            . Task 7 compares a declarative{" "}
-            <code className="bg-muted px-1 py-0.5 text-foreground">
-              createHttpHandler
-            </code>
-            -hosted module against its standalone{" "}
-            <code className="bg-muted px-1 py-0.5 text-foreground">
-              Request → Response
-            </code>{" "}
-            TypeScript equivalent. Every output is asserted deeply equal across
-            both runtimes.
-          </p>
-        </div>
-
-        {/* Static safety matrix */}
-        <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-xs text-emerald-800 dark:text-emerald-500">
-              02
-            </span>
-            <h3 className="font-mono text-xs font-semibold tracking-wider uppercase">
-              Static safety matrix (adversarial agent bugs)
-            </h3>
-          </div>
-          <div
-            tabIndex={0}
-            aria-label="Static safety benchmark matrix table"
-            className="min-w-0 overflow-x-auto rounded-none border border-border"
-          >
-            <table className="w-full min-w-[680px] border-collapse text-left font-mono text-xs">
-              <thead>
-                <tr
-                  className="border-b border-border text-foreground"
-                  style={{ background: "var(--sig-bar-bg)" }}
-                >
-                  <th className="px-4 py-3 font-semibold">Bug Class</th>
-                  <th className="px-3 py-3 font-semibold whitespace-nowrap">
-                    Safescript (static)
-                  </th>
-                  <th className="px-3 py-3 font-semibold whitespace-nowrap">
-                    TypeScript (deno check)
-                  </th>
-                  <th className="px-4 py-3 font-semibold">
-                    Safescript Diagnostic
-                  </th>
-                </tr>
-              </thead>
-              <tbody
-                className="divide-y divide-border"
-                style={{ background: "var(--sig-bg)" }}
+                    {SAFETY_ROWS.map((row) => (
+                      <tr key={row.bugClass} className="align-top text-foreground/90">
+                        <td className="px-4 py-2 font-medium whitespace-nowrap">
+                          {row.bugClass}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <span className="font-semibold text-emerald-800 dark:text-emerald-400">
+                            CAUGHT
+                          </span>{" "}
+                          <span className="text-[11px] text-muted-foreground">
+                            ({row.stage})
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-red-700 dark:text-red-400">
+                          MISSED
+                        </td>
+                        <td className="px-4 py-2 text-[11px] text-muted-foreground">
+                          {row.diagnostic}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                aria-label="Functional and code-size benchmark comparison table"
+                className="min-w-0 overflow-x-auto rounded-none border border-border"
               >
-                {SAFETY_ROWS.map((row) => (
-                  <tr key={row.bugClass} className="align-top text-foreground/90">
-                    <td className="px-4 py-2.5 font-medium whitespace-nowrap">
-                      {row.bugClass}
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-400">
-                        CAUGHT
-                      </span>{" "}
-                      <span className="text-[11px] text-muted-foreground">
-                        ({row.stage})
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 whitespace-nowrap">
-                      <span className="font-semibold text-red-700 dark:text-red-400">
-                        MISSED
-                      </span>{" "}
-                      <span className="text-[11px] text-muted-foreground">
-                        (ok)
-                      </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
-                      {row.diagnostic}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="bg-emerald-500/10 font-semibold text-foreground">
-                  <td className="px-4 py-2.5">Total Caught</td>
-                  <td className="px-3 py-2.5 text-emerald-800 dark:text-emerald-400">
-                    10/10
-                  </td>
-                  <td className="px-3 py-2.5 text-red-700 dark:text-red-400">
-                    0/10
-                  </td>
-                  <td className="px-4 py-2.5 text-muted-foreground">—</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Reproducibility bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-none border border-border bg-card/50 px-4 py-3.5 sm:px-5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs">
-            <span className="text-muted-foreground">Reproduce locally:</span>
-            <code className="rounded-none border border-border bg-background px-2.5 py-1 text-emerald-800 dark:text-emerald-400">
-              deno task bench
-            </code>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href="https://github.com/uriva/safescript/tree/main/benchmarks"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 items-center gap-1.5 rounded-none border border-border bg-background px-3.5 font-mono text-xs transition-colors hover:bg-muted"
-            >
-              View benchmark suite ↗
-            </a>
-            <a
-              href="https://app.safescript.cc"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 items-center gap-1.5 rounded-none border border-emerald-500/50 bg-emerald-500/10 px-3.5 font-mono text-xs font-semibold text-emerald-800 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
-            >
-              Try on SafeApp ↗
-            </a>
+                <table className="w-full min-w-[660px] border-collapse text-left font-mono text-xs">
+                  <thead>
+                    <tr
+                      className="border-b border-border text-foreground"
+                      style={{ background: "var(--sig-bar-bg)" }}
+                    >
+                      <th className="px-4 py-2.5 font-semibold">Task</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">SS LOC</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">TS LOC</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">LOC Δ</th>
+                      <th className="px-3 py-2.5 text-right font-semibold">Token Δ</th>
+                      <th className="px-3 py-2.5 text-center font-semibold">Parity</th>
+                      <th className="px-4 py-2.5 font-semibold">Verified Hosts</th>
+                    </tr>
+                  </thead>
+                  <tbody
+                    className="divide-y divide-border"
+                    style={{ background: "var(--sig-bg)" }}
+                  >
+                    {TASK_ROWS.map((row) => (
+                      <tr
+                        key={row.task}
+                        className={
+                          row.isTotal
+                            ? "bg-emerald-500/10 font-semibold text-foreground"
+                            : "text-foreground/90"
+                        }
+                      >
+                        <td className="px-4 py-2">{row.task}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">{row.ssLoc}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                          {row.tsLoc}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-emerald-800 dark:text-emerald-400">
+                          {row.locDelta}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-emerald-800 dark:text-emerald-400">
+                          {row.tokenDelta}
+                        </td>
+                        <td className="px-3 py-2 text-center tabular-nums">{row.passed}</td>
+                        <td className="px-4 py-2 text-[11px] text-muted-foreground">
+                          {row.hosts}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};

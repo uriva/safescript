@@ -12,6 +12,11 @@ const sitemap = (): MetadataRoute.Sitemap => [
     priority: 1,
   },
   {
+    url: `${SITE_URL}/docs`,
+    changeFrequency: "weekly",
+    priority: 0.9,
+  },
+  {
     url: `${SITE_URL}/blog`,
     changeFrequency: "weekly",
     priority: 0.8,

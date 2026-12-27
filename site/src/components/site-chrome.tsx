@@ -9,7 +9,7 @@ const FOOTER_SAFEAPP_URL = SAFEAPP_URL("footer", "footer_cta");
 export const SiteHeader = ({
   active,
 }: {
-  active?: "home" | "blog" | "skills";
+  active?: "home" | "docs" | "blog" | "skills";
 }) => (
   <header className="sticky top-0 z-50 border-b border-border bg-background/80 backdrop-blur-sm">
     <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-8 lg:px-12">
@@ -27,8 +27,12 @@ export const SiteHeader = ({
           Playground
         </Link>
         <Link
-          href={active === "home" ? "#docs" : "/#docs"}
-          className="rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:px-3"
+          href="/docs"
+          className={`rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap transition-colors sm:px-3 ${
+            active === "docs"
+              ? "text-foreground"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
         >
           Docs
         </Link>

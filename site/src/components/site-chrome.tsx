@@ -1,5 +1,10 @@
 import Link from "next/link";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { TrackedAnchor } from "@/components/tracked-link";
+import { SAFEAPP_URL } from "@/lib/analytics";
+
+const HEADER_SAFEAPP_URL = SAFEAPP_URL("header", "nav_cta");
+const FOOTER_SAFEAPP_URL = SAFEAPP_URL("footer", "footer_cta");
 
 export const SiteHeader = ({
   active,
@@ -15,6 +20,12 @@ export const SiteHeader = ({
         safe<span className="text-emerald-800 dark:text-emerald-500">script</span>
       </Link>
       <nav aria-label="Primary" className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+        <Link
+          href={active === "home" ? "#playground" : "/#playground"}
+          className="hidden rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:inline-block sm:px-3"
+        >
+          Playground
+        </Link>
         <Link
           href={active === "home" ? "#docs" : "/#docs"}
           className="rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground sm:px-3"
@@ -49,14 +60,16 @@ export const SiteHeader = ({
         >
           llms.txt
         </a>
-        <a
-          href="https://app.safescript.cc"
+        <TrackedAnchor
+          href={HEADER_SAFEAPP_URL}
+          trackTarget="safeapp"
+          trackPlacement="header"
           target="_blank"
           rel="noopener noreferrer"
           className="rounded-none px-2 py-1.5 font-mono text-xs whitespace-nowrap text-emerald-800 transition-colors hover:text-emerald-700 dark:text-emerald-500 dark:hover:text-emerald-400 sm:px-3"
         >
           SafeApp ↗
-        </a>
+        </TrackedAnchor>
         <a
           href="https://github.com/uriva/safescript"
           target="_blank"
@@ -80,14 +93,16 @@ export const SiteFooter = () => (
           Blog
         </Link>{" "}
         &middot;{" "}
-        <a
-          href="https://app.safescript.cc"
+        <TrackedAnchor
+          href={FOOTER_SAFEAPP_URL}
+          trackTarget="safeapp"
+          trackPlacement="footer"
           target="_blank"
           rel="noopener noreferrer"
           className="hover:text-emerald-500"
         >
           SafeApp
-        </a>
+        </TrackedAnchor>
       </span>
       <span className="font-mono text-xs text-muted-foreground">
         MIT License

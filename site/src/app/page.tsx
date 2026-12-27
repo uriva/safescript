@@ -8,8 +8,14 @@ import { MarkdownContent } from "@/components/markdown-content";
 import { DocsToc } from "@/components/docs-toc";
 import { BenchmarksSection } from "@/components/benchmarks-section";
 import { ExplainerVideo } from "@/components/explainer-video";
+import { Playground } from "@/components/playground";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { TrackedAnchor } from "@/components/tracked-link";
+import { SAFEAPP_URL, TACTICS_URL } from "@/lib/analytics";
 import { getVersion } from "@/lib/version";
+
+const HERO_SAFEAPP_URL = SAFEAPP_URL("hero", "primary_cta");
+const SECTION_SAFEAPP_URL = SAFEAPP_URL("safeapp_section", "hosted_runtime");
 
 export const metadata: Metadata = {
   alternates: {
@@ -144,6 +150,12 @@ const HeroSection = ({ version }: { version?: string }) => (
         {/* CTA row */}
         <div className="flex flex-wrap items-center gap-4 pt-2">
           <a
+            href="#playground"
+            className="inline-flex h-11 items-center gap-2 rounded-none border border-emerald-500 bg-emerald-500 px-6 font-mono text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+          >
+            Try live playground
+          </a>
+          <a
             href="#explainer"
             className="inline-flex h-11 items-center gap-2 rounded-none border border-primary bg-primary px-6 font-mono text-sm text-primary-foreground transition-colors hover:bg-primary/90"
           >
@@ -163,14 +175,16 @@ const HeroSection = ({ version }: { version?: string }) => (
           >
             Agent spec (/llms.txt)
           </a>
-          <a
-            href="https://app.safescript.cc"
+          <TrackedAnchor
+            href={HERO_SAFEAPP_URL}
+            trackTarget="safeapp"
+            trackPlacement="hero"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex h-11 items-center gap-2 rounded-none border border-border bg-background px-6 font-mono text-sm transition-colors hover:bg-muted"
           >
             SafeApp Platform ↗
-          </a>
+          </TrackedAnchor>
           <a
             href="https://github.com/uriva/safescript"
             target="_blank"
@@ -180,6 +194,29 @@ const HeroSection = ({ version }: { version?: string }) => (
             GitHub
           </a>
         </div>
+      </div>
+    </div>
+  </section>
+);
+
+const PlaygroundSection = () => (
+  <section id="playground" className="scroll-mt-14 border-b border-border bg-emerald-500/[0.015]">
+    <div className="mx-auto max-w-6xl px-6 py-16 sm:px-8 sm:py-20 lg:px-12">
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-col gap-2">
+            <span className="font-mono text-xs tracking-widest text-emerald-800 dark:text-emerald-500 uppercase">
+              Interactive Playground &middot; Runs in your browser
+            </span>
+            <h2 className="font-mono text-2xl font-bold tracking-tight sm:text-3xl">
+              Try SafeScript live — no install, no sandbox
+            </h2>
+          </div>
+          <span className="font-mono text-xs text-muted-foreground">
+            Powered by the real Safescript parser, static verifier &amp; DAG interpreter
+          </span>
+        </div>
+        <Playground />
       </div>
     </div>
   </section>
@@ -1651,6 +1688,46 @@ const SandboxComparison = () => (
   </section>
 );
 
+const TacticsShowcaseSection = () => (
+  <section className="border-b border-border">
+    <div className="mx-auto max-w-5xl px-6 py-16 sm:px-8 sm:py-20 lg:px-12">
+      <div className="rounded-none border border-border bg-card/40 p-6 sm:p-8">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex max-w-2xl flex-col gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-emerald-800 dark:text-emerald-400 uppercase">
+                Live Showcase
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                tactics.uriv.me
+              </span>
+            </div>
+            <h2 className="font-mono text-xl font-bold tracking-tight sm:text-2xl">
+              SafeScript Tactics: AI agents coaching squads in real time
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              A live tilted-3D combat arena where every unit runs statically
+              verified SafeScript in the browser and local AI agents coach
+              squads over HTTP — proving SafeScript can power untrusted,
+              hot-swappable game logic with zero VM overhead.
+            </p>
+          </div>
+          <TrackedAnchor
+            href={TACTICS_URL}
+            trackTarget="tactics"
+            trackPlacement="showcase"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-none border border-primary bg-primary px-5 font-mono text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Play Tactics Demo &rarr;
+          </TrackedAnchor>
+        </div>
+      </div>
+    </div>
+  </section>
+);
+
 const SafeAppSection = () => (
   <section className="border-b border-border bg-emerald-500/[0.02]">
     <div className="mx-auto max-w-5xl px-6 py-16 sm:px-8 sm:py-24 lg:px-12">
@@ -1710,14 +1787,16 @@ const SafeAppSection = () => (
           </div>
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <a
-              href="https://app.safescript.cc"
+            <TrackedAnchor
+              href={SECTION_SAFEAPP_URL}
+              trackTarget="safeapp"
+              trackPlacement="safeapp_section"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500 bg-emerald-500 px-5 font-mono text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
             >
               Try SafeApp without signing in ↗
-            </a>
+            </TrackedAnchor>
             <a
               href="https://app.safescript.cc/llms.txt"
               target="_blank"
@@ -1786,12 +1865,14 @@ const Page = () => {
 
       <main className="flex-1">
         <HeroSection version={version} />
+        <PlaygroundSection />
         <ExplainerSection />
         <BenchmarksSection />
         <LanguageShowcase />
         <InstallSection />
         <ProblemSection />
         <SandboxComparison />
+        <TacticsShowcaseSection />
         <SafeAppSection />
 
         {/* Docs section */}

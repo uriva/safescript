@@ -15,6 +15,100 @@ export type BlogPost = {
   readonly content: string;
 };
 
+const RATTLE_BLOOD_FILELESS = `
+Two new AI-first programming languages dropped in December 2026: **Rattle** from Anthropic and **Blood** from Anomaly (the team behind OpenCode). Both are serious engineering efforts built around the idea that agents will write most code going forward.
+
+Seeing both land in the same month raises an obvious question: does safescript still need to exist?
+
+Once you look past the "language for AI agents" headline, Rattle, Blood, and safescript are aiming at completely different layers of the stack.
+
+## Three languages, two different paradigms
+
+**Rattle** is a Rust-like systems language paired with a dependent-type proof assistant (AnTT). Functions carry \`requires\` and \`ensures\` contracts, and the compiler rejects a build unless the proof checks all the way down to x86-64 Linux machine code. It is built for functional correctness in low-level systems code like parsers, compression libraries, and kernels. Anthropic's own README notes that it is an unmaintained research preview, restricted to x86-64 Linux, and not security audited for verifying untrusted or malicious code.
+
+**Blood** is a zero-GC systems language that compiles through LLVM to native binaries and WebAssembly. It gives you compile-time memory safety without Rust's lifetime annotations, typed effects (\`needs { .Net, .Fs, .Clock }\`), package capability manifests (\`package.blood\`), built-in property testing and model checking, and sub-second incremental checks across millions of lines of code. It competes with Rust, C, and Go for fast systems tooling, CLIs, and native GPU apps.
+
+Notice what Rattle and Blood have in common. Both are general-purpose, Turing-complete systems languages, and both live squarely inside the traditional file-and-git workflow. Blood expects a \`package.blood\` workspace on disk and optimizes checking diffs across local files. Rattle runs a multi-hour Linux compiler bootstrap over a file tree.
+
+Neither questions files, repositories, build pipelines, or human code review. They try to make the existing workflow faster or more correct.
+
+## Where coarse effects stop protecting you
+
+Blood's typed effect system is the closest overlap with safescript. Requiring a function to declare \`needs { .Net, .Fs }\` is a huge step up from TypeScript or Python, where any dependency can open a socket or read the filesystem silently.
+
+The catch shows up the moment an agent script legitimately needs both sensitive data and network access. Almost every useful workflow does: read a Stripe key and call \`api.stripe.com\`, query a customer table and notify Slack, verify a webhook secret and forward an event.
+
+Once a function has \`.Net\` in its effect signature, a coarse capability system cannot tell you *which host* it talks to, whether a prompt injection slipped in a second outbound request, or whether \`customers.email\` was serialized into a Slack payload that should only contain \`customers.company\`.
+
+In the [safescript benchmark suite](https://github.com/uriva/safescript/tree/main/benchmarks), we test 8 adversarial agent-introduced bugs statically before any code runs. Here is how static type-checking, coarse effect systems, and safescript's DAG analysis compare when the function is already permitted to make HTTP calls:
+
+| Adversarial Bug Class | TypeScript (\`deno check\`) | Coarse Effects (e.g. \`needs { .Net }\`) | Safescript (static signature) |
+| :--- | :--- | :--- | :--- |
+| Unauthorized outbound host | Missed | Missed (host is a runtime string) | Caught (\`policy:hosts\`) |
+| SSRF via dynamic host variable | Missed | Missed | Caught (\`host\` must be a static literal) |
+| Explicit secret exfiltration to another host | Missed | Missed | Caught (\`policy:taint\`) |
+| Implicit 1-bit secret side channel (branch PC taint) | Missed | Missed | Caught (\`dataFlow\` non-interference) |
+| Multi-secret policy laundering | Missed | Missed | Caught (\`policy:taint\`) |
+| Unbounded \`while\` loop / DoS | Missed | Missed (Turing-complete) | Caught at parse time (no loops/recursion) |
+| Declared host vs URL smuggling | Missed | Missed | Caught (static URL host mismatch) |
+| Parameter reassignment taint bypass | Missed | Missed | Caught (immutable parameters) |
+
+Coarse effects still catch plenty of real mistakes, like a pure parser package trying to use \`.Net\` or \`std.Unsafe\`. What they do not solve is fine-grained information flow and exfiltration once network access is on the table.
+
+Because safescript is Turing-incomplete and compiles to a static DAG with literal host names, whole-program information-flow tracking comes out automatically with zero proof annotations. Across the 5 automation tasks in the same benchmark suite, safescript also comes out **38.3% smaller in LOC** and **41.4% smaller in tokens** than idiomatic TypeScript, and runs inline inside V8, Cloudflare Workers, or a browser tab in milliseconds with no LLVM build step and no VM cold start.
+
+## Why GitHub and files are the wrong abstraction for apps
+
+That brings up the bigger bet behind safescript. GitHub was designed around three assumptions from the human-coding era:
+
+1. Code lives in text files so humans can navigate directories in an editor.
+2. Trust comes from human PR review over line-by-line text diffs.
+3. Software is distributed by cloning whole repositories and trusting maintainer identity.
+
+When agents write and continuously modify software, all three turn into drag. Agents do not care about folder hierarchies, and files create artificial coupling and merge conflicts between unrelated functions. Asking a human to read a 1,500-line AI pull request every time an internal tool changes turns code review into theater. Spinning up a git repo, a CI workflow, and a Docker container just to deploy a 20-line CRM, webhook triage filter, or ops dashboard is absurd overhead.
+
+Software is splitting in two:
+
+- **The data plane**: compilers, databases, media pipelines, native GPU interfaces, and heavy compute. These stay in files and git repos. Rust, Blood, and Rattle belong here.
+- **The control plane**: internal tools, CRUD apps, dashboards, webhooks, API glue, and agent skills. This is the majority of business software by volume and almost all of the secret-leakage attack surface. It does not need files, repos, or human PRs.
+
+## What file-less programming looks like in practice
+
+Here is a complete, live, multi-user CRM on [SafeApp](https://app.safescript.cc), which uses safescript as a file-less entity store of discrete functions:
+
+\`\`\`safescript
+add = (lead) => dbTransact({ namespace: "leads", patch: lead })
+
+render = () => (
+  <Card title="Leads CRM">
+    <Table rows={dbQuery("leads").items} />
+    <form onSubmit={add}>
+      <input name="company" placeholder="Company" />
+      <input name="contact" placeholder="Contact" />
+      <input name="status" placeholder="Status" />
+      <button type="submit">Add</button>
+    </form>
+  </Card>
+)
+\`\`\`
+
+That is 12 lines. No repo, no schema migration boilerplate, no REST router, no client/server split code, no Dockerfile.
+
+It stays 12 lines because the static signature removes whole layers of glue:
+
+- **Policy derives placement.** The compiler inspects \`add\`, sees \`dbTransact\`, places it on the server, and auto-wires the RPC boundary from \`<form onSubmit={add}>\`. Secrets and server-only DB tables physically cannot cross into client code.
+- **Capability diffs replace PR reviews.** An agent creates a branch, edits a function, runs \`test*\` checks, and auto-merges straight to production with zero human review as long as tests pass and the capability signature did not widen (no new hosts, secrets, or DB column egress).
+- **Normalized AST hashes replace git commits.** \`hashProgram\` strips whitespace, comments, and internal variable names before hashing. Functions are imported by content hash plus an explicit \`perms { hosts, envReads, dataFlow }\` assertion rather than by trusting a mutable repo tag.
+
+To build that same CRM in a compiled systems language like Blood, even with \`@derive(http.Api)\` and \`pkg/ui.web\`, you still define structs, SQL queries, HTTP service contracts, a Wasm frontend build, and external hosting. And after all of that, you still cannot safely let an agent edit and auto-merge production code without a human reviewing the diff or wrapping the whole thing in a sandbox.
+
+## Keeping the boundary clear
+
+None of this means safescript replaces Blood or Rattle. If you are building a search tool to beat \`ripgrep\`, a GPU-rendered desktop editor, a video transcoder, or a verified OS kernel, a Turing-incomplete DAG is the wrong tool. Keep heavy compute, streaming, and arbitrary third-party native libraries in the data plane as external services or host ops, and let safescript govern the control plane and every secret moving between them.
+
+Rattle and Blood are making file-based systems programming faster and safer for agents. The bigger shift for everyday apps is dropping files, git repos, and manual code review altogether.
+`.trim();
+
 const REWRITING_TWO_BACKENDS = `
 When people hear "Turing-incomplete programming language", the reaction is usually some version of "cool for ten-line agent scripts, useless for a real backend." Remove \`for\`, \`while\`, recursion, \`try/catch\`, and \`async/await\`, and surely real application code gets longer and more awkward.
 
@@ -162,6 +256,33 @@ Most backend code isn't \`3^14\` bitmask DP or video transcoding. It's request v
 `.trim();
 
 export const BLOG_POSTS: readonly BlogPost[] = [
+  {
+    slug: "rattle-blood-and-file-less-programming",
+    title: "Rattle, Blood, and why the next app language has no files",
+    subtitle:
+      "Anthropic's Rattle and Anomaly's Blood optimize systems code inside git repos. Agent-built apps and glue code have a different bottleneck: killing files, containers, and manual PR review.",
+    date: "2026-12-27",
+    readTime: "6 min read",
+    tags: ["analysis", "architecture", "file-less"],
+    metrics: [
+      {
+        label: "Adversarial bugs",
+        value: "8/8 caught",
+        detail: "Static host, taint, loop & SSRF checks before execution",
+      },
+      {
+        label: "Code size vs TS",
+        value: "-38.3% LOC",
+        detail: "41.4% fewer tokens across 5 automation benchmarks",
+      },
+      {
+        label: "Full-stack app",
+        value: "12 lines",
+        detail: "Live DB, UI, RPC split & policy checks with 0 files",
+      },
+    ],
+    content: RATTLE_BLOOD_FILELESS,
+  },
   {
     slug: "rewriting-two-backends-in-safescript",
     title: "Does a Turing-incomplete language actually reduce complexity?",

@@ -105,10 +105,16 @@ const HeroSection = ({ version }: { version?: string }) => (
             </span>
           )}
           <Link
-            href="/blog/rewriting-two-backends-in-safescript"
+            href="/blog/rattle-blood-and-file-less-programming"
             className="inline-flex items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/5 px-3 py-1.5 font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/15"
           >
-            Case study: 2 TypeScript backends rewritten (-25% to -35% LOC) &rarr;
+            New: Rattle, Blood, and why the next app language has no files &rarr;
+          </Link>
+          <Link
+            href="/blog/rewriting-two-backends-in-safescript"
+            className="inline-flex items-center gap-2 rounded-none border border-border bg-muted/30 px-3 py-1.5 font-mono text-xs text-muted-foreground transition-colors hover:border-emerald-500/40 hover:text-foreground"
+          >
+            Case study: 2 TS backends rewritten (-25% to -35% LOC) &rarr;
           </Link>
           <a
             href="#benchmarks"

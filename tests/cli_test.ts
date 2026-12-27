@@ -1,4 +1,5 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { main as cliMain } from "../cli.ts";
 import { hashProgram } from "../mod.ts";
 
 const runCli = async (cwd: string, cliArgs: readonly string[]) => {
@@ -15,6 +16,10 @@ const runCli = async (cwd: string, cliArgs: readonly string[]) => {
     stderr: new TextDecoder().decode(output.stderr),
   };
 };
+
+Deno.test("cli module exports main without executing on import", () => {
+  assertEquals(typeof cliMain, "function");
+});
 
 Deno.test("cli test discovers .ss files under tests", async () => {
   const dir = await Deno.makeTempDir();

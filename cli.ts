@@ -1,3 +1,4 @@
+import process from "node:process";
 import denoConfig from "./deno.json" with { type: "json" };
 import {
   builtinRegistry,
@@ -143,7 +144,10 @@ const saveTestCache = async (
     safescript: denoConfig.version,
     passed: [...passed].sort(),
   };
-  await writeFileEnsuringDir(cachePath, `${JSON.stringify(payload, null, 2)}\n`);
+  await writeFileEnsuringDir(
+    cachePath,
+    `${JSON.stringify(payload, null, 2)}\n`,
+  );
 };
 
 const isDeterministicTest = (
@@ -384,7 +388,10 @@ const parseTestCliArgs = (
       console.error("Error: --cache-file requires a path argument");
       process.exit(1);
     }
-    return parseTestCliArgs(args, idx + 2, { ...acc, cacheFile: args[idx + 1] });
+    return parseTestCliArgs(args, idx + 2, {
+      ...acc,
+      cacheFile: args[idx + 1],
+    });
   }
   if (arg.startsWith("-")) {
     console.error(`Error: Unknown option for test: ${arg}`);
@@ -489,7 +496,9 @@ const handleTest = async (args: string[]) => {
   >(
     async (accPromise, file) => {
       const acc = await accPromise;
-      if (!parsed.filePath) console.log(`\n${relativePath(absolutizePath(file))}`);
+      if (!parsed.filePath) {
+        console.log(`\n${relativePath(absolutizePath(file))}`);
+      }
       const result = await runTestFile(file, cache);
       return {
         passed: acc.passed + result.passed,
@@ -597,9 +606,9 @@ const handleSkill = async (args: string[]) => {
   console.log(lines.join("\n"));
 };
 
-const main = async () => {
-  const rawArgs = process.argv.slice(2);
-
+export const main = async (
+  rawArgs: readonly string[] = process.argv.slice(2),
+): Promise<void> => {
   if (
     rawArgs.length === 0 || rawArgs.includes("--help") || rawArgs.includes("-h")
   ) {
@@ -644,4 +653,6 @@ const main = async () => {
   }
 };
 
-main();
+if (import.meta.main) {
+  await main();
+}

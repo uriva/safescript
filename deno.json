@@ -3,6 +3,7 @@
   "version": "0.1.64",
   "exports": {
     ".": "./mod.ts",
+    "./cli": "./cli.ts",
     "./node": "./src/contextNode.ts"
   },
   "tasks": {

@@ -1,10 +1,10 @@
 import { assert, assertEquals } from "@std/assert";
 import { runBenchmarks } from "../benchmarks/run.ts";
 
-Deno.test("benchmark suite: all 5 tasks pass in both Safescript and TypeScript", async () => {
+Deno.test("benchmark suite: all 7 tasks pass in both Safescript and TypeScript", async () => {
   const report = await runBenchmarks();
 
-  assertEquals(report.tasks.length, 5);
+  assertEquals(report.tasks.length, 7);
   for (const task of report.tasks) {
     assertEquals(
       task.ssErrors,
@@ -23,10 +23,10 @@ Deno.test("benchmark suite: all 5 tasks pass in both Safescript and TypeScript",
   assertEquals(report.totals.casesPassed, report.totals.casesTotal);
 });
 
-Deno.test("benchmark suite: all 8 adversarial bugs are caught statically by Safescript", async () => {
+Deno.test("benchmark suite: all 10 adversarial bugs are caught statically by Safescript", async () => {
   const report = await runBenchmarks();
 
-  assertEquals(report.adversarial.length, 8);
+  assertEquals(report.adversarial.length, 10);
   for (const adv of report.adversarial) {
     assert(
       adv.ssCaught,

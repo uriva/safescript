@@ -1,6 +1,6 @@
 {
   "name": "@uri/safescript",
-  "version": "0.1.64",
+  "version": "0.1.65",
   "exports": {
     ".": "./mod.ts",
     "./cli": "./cli.ts",

@@ -10,6 +10,7 @@ export type BlogPost = {
   readonly subtitle: string;
   readonly date: string;
   readonly readTime: string;
+  readonly ogImage?: string;
   readonly tags: readonly string[];
   readonly metrics: readonly BlogMetric[];
   readonly content: string;
@@ -263,6 +264,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
       "Anthropic's Rattle and Anomaly's Blood optimize systems code inside git repos. Agent-built apps and glue code have a different bottleneck: killing files, containers, and manual PR review.",
     date: "2026-12-27",
     readTime: "6 min read",
+    ogImage: "/og/rattle-blood-and-file-less-programming.png",
     tags: ["analysis", "architecture", "file-less"],
     metrics: [
       {
@@ -290,6 +292,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
       "We rewrote two real TypeScript backends (54 endpoints total) into safescript. Both got 25-35% smaller, the host wrappers stayed under 200 lines, and startup policy checks replaced manual security review.",
     date: "2026-12-14",
     readTime: "5 min read",
+    ogImage: "/og/rewriting-two-backends-in-safescript.png",
     tags: ["case study", "benchmarks", "architecture"],
     metrics: [
       {

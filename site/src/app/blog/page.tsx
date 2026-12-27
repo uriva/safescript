@@ -2,13 +2,32 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { BLOG_POSTS } from "@/lib/blog";
+import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
+
+const title = "Blog | safescript";
+const description =
+  "Notes, benchmarks, and real-world rewrites in safescript.";
 
 export const metadata: Metadata = {
-  title: "Blog | safescript",
-  description:
-    "Notes, benchmarks, and real-world rewrites in safescript.",
+  title,
+  description,
   alternates: {
     canonical: "/blog",
+  },
+  openGraph: {
+    title,
+    description,
+    url: "/blog",
+    siteName: "safescript",
+    type: "website",
+    locale: "en_US",
+    images: [ogImage(DEFAULT_OG_IMAGE, title)],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title,
+    description,
+    images: [DEFAULT_OG_IMAGE],
   },
 };
 

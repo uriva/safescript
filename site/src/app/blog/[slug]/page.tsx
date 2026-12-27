@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { BLOG_POSTS, getBlogPost } from "@/lib/blog";
+import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
 
 export const generateStaticParams = () =>
   BLOG_POSTS.map((post) => ({ slug: post.slug }));
@@ -16,6 +17,7 @@ export const generateMetadata = async ({
   const { slug } = await params;
   const post = getBlogPost(slug);
   if (!post) return { title: "Not found | safescript" };
+  const image = post.ogImage ?? DEFAULT_OG_IMAGE;
   return {
     title: `${post.title} | safescript`,
     description: post.subtitle,
@@ -26,13 +28,17 @@ export const generateMetadata = async ({
       title: post.title,
       description: post.subtitle,
       url: `/blog/${post.slug}`,
+      siteName: "safescript",
       type: "article",
+      locale: "en_US",
       publishedTime: post.date,
+      images: [ogImage(image, post.title)],
     },
     twitter: {
       card: "summary_large_image",
       title: post.title,
       description: post.subtitle,
+      images: [image],
     },
   };
 };

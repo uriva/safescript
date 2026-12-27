@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { DM_Sans, JetBrains_Mono } from "next/font/google";
 import Script from "next/script";
 import { ThemeProvider } from "@/components/theme-provider";
+import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
 import "./globals.css";
 
 const safeJsonForScript = (value: string): string =>
@@ -41,11 +42,13 @@ export const metadata: Metadata = {
     siteName: "safescript",
     type: "website",
     locale: "en_US",
+    images: [ogImage(DEFAULT_OG_IMAGE, title)],
   },
   twitter: {
     card: "summary_large_image",
     title,
     description,
+    images: [DEFAULT_OG_IMAGE],
   },
   icons: {
     icon:

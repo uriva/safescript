@@ -1,12 +1,31 @@
 import type { Metadata } from "next";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
+
+const title = "Skills | safescript";
+const description =
+  "Why AI agent skills need provably safe scripts with static signatures, guaranteed termination, and hash-pinned dependencies.";
 
 export const metadata: Metadata = {
-  title: "Skills | safescript",
-  description:
-    "Why AI agent skills need provably safe scripts with static signatures, guaranteed termination, and hash-pinned dependencies.",
+  title,
+  description,
   alternates: {
     canonical: "/skills",
+  },
+  openGraph: {
+    title,
+    description,
+    url: "/skills",
+    siteName: "safescript",
+    type: "website",
+    locale: "en_US",
+    images: [ogImage(DEFAULT_OG_IMAGE, title)],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title,
+    description,
+    images: [DEFAULT_OG_IMAGE],
   },
 };
 

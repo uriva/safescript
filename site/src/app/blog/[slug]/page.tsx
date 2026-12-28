@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { TrackedAnchor } from "@/components/tracked-link";
+import { SAFEAPP_URL } from "@/lib/analytics";
 import { BLOG_POSTS, getBlogPost } from "@/lib/blog";
 import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
 
@@ -120,14 +122,16 @@ const BlogPostPage = async ({
               >
                 Read the language docs
               </Link>
-              <a
-                href="https://app.safescript.cc"
+              <TrackedAnchor
+                href={SAFEAPP_URL("blog", post.slug)}
+                trackTarget="safeapp"
+                trackPlacement="blog_footer"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-10 items-center gap-2 rounded-none border border-emerald-500/40 bg-emerald-500/10 px-5 font-mono text-xs text-emerald-800 dark:text-emerald-500 transition-colors hover:bg-emerald-500/20"
               >
                 Try SafeApp
-              </a>
+              </TrackedAnchor>
               <Link
                 href="/#benchmarks"
                 className="inline-flex h-10 items-center gap-2 rounded-none border border-border bg-background px-5 font-mono text-xs transition-colors hover:bg-muted"

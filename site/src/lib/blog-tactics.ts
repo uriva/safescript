@@ -1,7 +1,12 @@
+import { SAFEAPP_URL, TACTICS_URL_FOR } from "@/lib/analytics";
 import type { BlogPost } from "./blog";
 
+const TACTICS_POST_SLUG = "letting-agents-script-your-app";
+const TACTICS_POST_URL = TACTICS_URL_FOR("blog", TACTICS_POST_SLUG);
+const SAFEAPP_POST_URL = SAFEAPP_URL("blog_inline", TACTICS_POST_SLUG);
+
 const CONTENT = `
-[tactics.uriv.me](https://tactics.uriv.me) is a silly little tilted-3D battle arena that runs in the browser across Modern, Medieval, and Space eras. You never click a unit or drag a selection box during a round. Each side spawns 15 combatants, 9 drones, 1 tank, and 2 transport trucks, and all 54 units decide what to do at 10 Hz by running a safescript function.
+[tactics.uriv.me](${TACTICS_POST_URL}) is a silly little tilted-3D battle arena that runs in the browser across Modern, Medieval, and Space eras. You never click a unit or drag a selection box during a round. Each side spawns 15 combatants, 9 drones, 1 tank, and 2 transport trucks, and all 54 units decide what to do at 10 Hz by running a safescript function.
 
 The point of building a toy like this was to see what happens when you let strangers and AI agents push live code straight into an application, with zero containers and zero human review. Games just make the constraints impossible to fake. When 54 autonomous units tick ten times a second inside a browser tab, you cannot spin up a Docker container per tick, and you definitely cannot hand untrusted LLM output to \`eval()\`.
 
@@ -70,7 +75,7 @@ In 32 lines, drones sort enemy combatants by HP and distance, weave on approach,
 
 ## Letting any coding agent coach a live squad
 
-Where this gets interesting is the coaching loop. Every match room on [tactics.uriv.me](https://tactics.uriv.me) exposes a tiny HTTP API documented at [tactics.uriv.me/llms.txt](https://tactics.uriv.me/llms.txt). Point Claude Code, Codex, Cursor, or a plain \`curl\` loop at that URL with a room token, and the agent can poll round telemetry, read your chat notes, and push a replacement squad brain straight to \`POST /api/room/<room>/script\`.
+Where this gets interesting is the coaching loop. Every match room on [tactics.uriv.me](${TACTICS_POST_URL}) exposes a tiny HTTP API documented at [tactics.uriv.me/llms.txt](https://tactics.uriv.me/llms.txt). Point Claude Code, Codex, Cursor, or a plain \`curl\` loop at that URL with a room token, and the agent can poll round telemetry, read your chat notes, and push a replacement squad brain straight to \`POST /api/room/<room>/script\`.
 
 The Cloudflare Worker runs the exact same \`compileShipScript\` verification before saving the update. If the agent hallucinates a \`for\` loop, tries to import a package, or slips in a syntax bug, the endpoint replies with HTTP 400 and the compiler error so the agent fixes it on the next turn. When it passes, the new brain lands live in the browser tab.
 
@@ -94,7 +99,7 @@ The same split works for business software. Keep databases, auth plumbing, strea
 
 Software is turning into something agents continuously rewrite while it is live. If your app only accepts pre-built buttons and dropdowns, agents are stuck clicking around the UI like a slow human. If you give them a constrained scripting layer with static guarantees, they can customize the app directly without VMs or manual code review.
 
-Try breaking a squad brain on [tactics.uriv.me](https://tactics.uriv.me) or point your coding agent at \`/llms.txt\` to coach a match live. If you want to see the static checks and size comparisons on backend and UI tasks, check the [benchmarks](/#benchmarks), or try the hosted file-less runtime for full-stack apps on [SafeApp](https://app.safescript.cc).
+Try breaking a squad brain on [tactics.uriv.me](${TACTICS_POST_URL}) or point your coding agent at \`/llms.txt\` to coach a match live. If you want to see the static checks and size comparisons on backend and UI tasks, check the [benchmarks](/#benchmarks), or try the hosted file-less runtime for full-stack apps on [SafeApp](${SAFEAPP_POST_URL}).
 `.trim();
 
 export const TACTICS_BLOG_POST: BlogPost = {

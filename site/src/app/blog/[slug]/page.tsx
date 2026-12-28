@@ -112,7 +112,7 @@ const BlogPostPage = async ({
             </div>
           </header>
 
-          <MarkdownContent content={post.content} />
+          <MarkdownContent content={post.content} trackPlacement="blog_inline" />
 
           <div className="mt-16 border-t border-border pt-8">
             <div className="flex flex-wrap items-center gap-3">

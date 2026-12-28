@@ -78,7 +78,7 @@ Software is splitting in two:
 
 ## What file-less programming looks like in practice
 
-Here is a complete, live, multi-user CRM on [SafeApp](https://app.safescript.cc), which uses safescript as a file-less entity store of discrete functions:
+Here is a complete, live, multi-user CRM on [SafeApp](${SAFEAPP_URL("blog_inline", "rattle-blood-and-file-less-programming")}), which uses safescript as a file-less entity store of discrete functions:
 
 \`\`\`safescript
 add = (lead) => dbTransact({ namespace: "leads", patch: lead })

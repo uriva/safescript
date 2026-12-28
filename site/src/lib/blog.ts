@@ -1,4 +1,5 @@
 import { SAFEAPP_URL } from "@/lib/analytics";
+import { TACTICS_BLOG_POST } from "./blog-tactics";
 
 export type BlogMetric = {
   readonly label: string;
@@ -261,6 +262,7 @@ If you want to ship a small tool, dashboard, or webhook in safescript without wi
 `.trim();
 
 export const BLOG_POSTS: readonly BlogPost[] = [
+  TACTICS_BLOG_POST,
   {
     slug: "rattle-blood-and-file-less-programming",
     title: "Rattle, Blood, and why the next app language has no files",

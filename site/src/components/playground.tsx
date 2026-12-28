@@ -2,7 +2,12 @@
 
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, Play, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { SAFEAPP_URL, trackCtaClick, trackPlaygroundRun } from "@/lib/analytics";
+import {
+  SAFEAPP_URL,
+  trackCtaClick,
+  trackPlaygroundDeploy,
+  trackPlaygroundRun,
+} from "@/lib/analytics";
 import type {
   PolicyViolation,
   Signature,
@@ -64,7 +69,25 @@ type UiNode = {
   readonly [key: string]: unknown;
 };
 
-const PLAYGROUND_CTA_URL = SAFEAPP_URL("playground", "try_live");
+const PLAYGROUND_DEPLOY_BASE_URL = SAFEAPP_URL("playground", "deploy_handoff");
+const MAX_HANDOFF_CODE_CHARS = 16000;
+
+const encodeBase64Url = (input: string): string => {
+  const bytes = new TextEncoder().encode(input);
+  const binary = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+};
+
+const buildSafeAppDeployUrl = (source: string, preset: PresetId): string => {
+  const encoded = encodeBase64Url(source);
+  if (encoded.length > MAX_HANDOFF_CODE_CHARS) {
+    return PLAYGROUND_DEPLOY_BASE_URL;
+  }
+  return `${PLAYGROUND_DEPLOY_BASE_URL}#code=${encoded}&preset=${encodeURIComponent(preset)}`;
+};
 
 const PRESETS: readonly Preset[] = [
   {
@@ -392,14 +415,35 @@ const BadgePill = ({
 
 export const Playground = () => {
   const coreRef = React.useRef<CoreModule | null>(null);
+  const runFeedbackTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeId, setActiveId] = React.useState<PresetId>("kpi");
   const [code, setCode] = React.useState<string>(PRESETS[0].code);
   const [inputJson, setInputJson] = React.useState<string>(PRESETS[0].inputJson);
   const [showInput, setShowInput] = React.useState<boolean>(false);
   const [outputTab, setOutputTab] = React.useState<"preview" | "json">("preview");
   const [runState, setRunState] = React.useState<RunState>({ phase: "loading" });
+  const [runCount, setRunCount] = React.useState<number>(0);
+  const [justRan, setJustRan] = React.useState<boolean>(false);
 
   const activePreset = PRESETS.find((p) => p.id === activeId) ?? PRESETS[0];
+
+  const deployUrl = React.useMemo(
+    () => buildSafeAppDeployUrl(code, activePreset.id),
+    [code, activePreset.id],
+  );
+
+  React.useEffect(
+    () => () => {
+      if (runFeedbackTimerRef.current) clearTimeout(runFeedbackTimerRef.current);
+    },
+    [],
+  );
+
+  const pulseRunFeedback = React.useCallback(() => {
+    setJustRan(true);
+    if (runFeedbackTimerRef.current) clearTimeout(runFeedbackTimerRef.current);
+    runFeedbackTimerRef.current = setTimeout(() => setJustRan(false), 900);
+  }, []);
 
   const loadCore = React.useCallback(async (): Promise<CoreModule> => {
     if (coreRef.current) return coreRef.current;
@@ -449,7 +493,9 @@ export const Playground = () => {
             simulatedRequests: [],
             durationMs,
           });
+          setRunCount((c) => c + 1);
           if (trackManual) {
+            pulseRunFeedback();
             trackPlaygroundRun(preset.id, "blocked", violations.length, durationMs);
           }
           return;
@@ -494,19 +540,23 @@ export const Playground = () => {
           simulatedRequests,
           durationMs,
         });
+        setRunCount((c) => c + 1);
         if (trackManual) {
+          pulseRunFeedback();
           trackPlaygroundRun(preset.id, "pass", 0, durationMs);
         }
       } catch (err) {
         const durationMs = Math.round((performance.now() - start) * 10) / 10;
         const message = err instanceof Error ? err.message : String(err);
         setRunState({ phase: "error", error: message, durationMs });
+        setRunCount((c) => c + 1);
         if (trackManual) {
+          pulseRunFeedback();
           trackPlaygroundRun(preset.id, "error", 0, durationMs);
         }
       }
     },
-    [loadCore],
+    [loadCore, pulseRunFeedback],
   );
 
   React.useEffect(() => {
@@ -607,10 +657,24 @@ export const Playground = () => {
               <button
                 type="button"
                 onClick={handleRun}
-                className="inline-flex cursor-pointer items-center gap-1.5 border border-emerald-500 bg-emerald-500 px-3 py-1 font-mono text-[11px] font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+                aria-label="Run safescript code"
+                className={`inline-flex cursor-pointer items-center gap-1.5 border px-3 py-1 font-mono text-[11px] font-semibold transition-all active:translate-y-px ${
+                  justRan
+                    ? "border-emerald-400 bg-emerald-400 text-slate-950 ring-2 ring-emerald-500/40"
+                    : "border-emerald-500 bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                }`}
               >
-                <Play className="size-3 fill-slate-950" />
-                Run
+                {justRan ? (
+                  <>
+                    <CheckCircle2 className="size-3" />
+                    Ran #{runCount}
+                  </>
+                ) : (
+                  <>
+                    <Play className="size-3 fill-slate-950" />
+                    Run
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -657,9 +721,20 @@ export const Playground = () => {
               <span className="font-mono text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                 Static Verification
               </span>
-              {runState.phase === "done" && (
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  {runState.durationMs}ms · browser-local
+              {runState.phase !== "loading" && (
+                <span
+                  aria-live="polite"
+                  className={`border px-1.5 py-0.5 font-mono text-[10px] transition-colors duration-200 ${
+                    justRan
+                      ? runState.phase === "error"
+                        ? "border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                        : runState.status === "blocked"
+                          ? "border-red-500/50 bg-red-500/15 text-red-700 dark:text-red-400"
+                          : "border-emerald-500/50 bg-emerald-500/15 text-emerald-800 dark:text-emerald-400"
+                      : "border-transparent text-muted-foreground"
+                  }`}
+                >
+                  run #{runCount} · {runState.durationMs}ms · browser-local
                 </span>
               )}
             </div>
@@ -751,12 +826,12 @@ export const Playground = () => {
 
           {/* Output panel */}
           <div
-            className={`flex min-w-0 flex-1 flex-col overflow-hidden border ${
+            className={`flex min-w-0 flex-1 flex-col overflow-hidden border transition-shadow duration-200 ${
               runState.phase === "done" && runState.status === "blocked"
-                ? "border-red-500/50"
+                ? `border-red-500/50 ${justRan ? "ring-1 ring-red-500/40" : ""}`
                 : runState.phase === "error"
-                  ? "border-amber-500/50"
-                  : "border-emerald-500/40"
+                  ? `border-amber-500/50 ${justRan ? "ring-1 ring-amber-500/40" : ""}`
+                  : `border-emerald-500/40 ${justRan ? "ring-1 ring-emerald-500/40" : ""}`
             }`}
           >
             <div
@@ -896,10 +971,17 @@ export const Playground = () => {
           <span className="text-foreground">{activePreset.hint}</span>
         </p>
         <a
-          href={PLAYGROUND_CTA_URL}
+          href={deployUrl}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => trackCtaClick("safeapp", "playground", PLAYGROUND_CTA_URL)}
+          onClick={() => {
+            trackPlaygroundDeploy(
+              activePreset.id,
+              code.length,
+              code !== activePreset.code,
+            );
+            trackCtaClick("safeapp", "playground", PLAYGROUND_DEPLOY_BASE_URL);
+          }}
           className="inline-flex h-9 shrink-0 items-center gap-2 border border-emerald-500 bg-emerald-500 px-4 font-mono text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
         >
           Deploy on SafeApp &rarr;

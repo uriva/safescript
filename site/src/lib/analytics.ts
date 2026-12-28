@@ -40,6 +40,18 @@ export const trackPlaygroundRun = (
   });
 };
 
+export const trackPlaygroundDeploy = (
+  preset: string,
+  codeLength: number,
+  edited: boolean,
+): void => {
+  captureEvent("playground_deploy_clicked", {
+    preset,
+    code_length: codeLength,
+    edited,
+  });
+};
+
 const utmUrl = (baseUrl: string, medium: string, campaign: string): string =>
   `${baseUrl}/?utm_source=safescript_site&utm_medium=${encodeURIComponent(medium)}&utm_campaign=${encodeURIComponent(campaign)}`;
 

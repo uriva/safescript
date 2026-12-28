@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { CopySnippet } from "@/components/copy-snippet";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
+import { TrackedAnchor } from "@/components/tracked-link";
+import { SAFEAPP_URL } from "@/lib/analytics";
 import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
+
+const SKILL_INSTALL_CMD = "npx skills add uriva/safescript";
+const SKILLS_SAFEAPP_URL = SAFEAPP_URL("skills", "install_section");
 
 const title = "Skills | safescript";
 const description =
@@ -122,9 +129,48 @@ const SkillsPage = () => (
         <h1 className="mb-4 font-mono text-2xl font-bold tracking-tight sm:text-3xl">
           Skills need scripts
         </h1>
-        <p className="mb-12 text-lg leading-relaxed text-muted-foreground">
+        <p className="mb-8 text-lg leading-relaxed text-muted-foreground">
           And scripts need safety guarantees.
         </p>
+
+        {/* Install & docs */}
+        <section className="mb-16 flex flex-col gap-3">
+          <CopySnippet
+            label="Install the safescript agent skill"
+            description="Give your coding agent the safescript language reference and SafeApp zero-auth deployment workflow."
+            text={SKILL_INSTALL_CMD}
+            copyLabel="Copy"
+            copiedLabel="✓ Copied"
+            eventName="skill_install_copied"
+            eventProps={{ command: SKILL_INSTALL_CMD, placement: "skills_page" }}
+          />
+          <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+            <Link
+              href="/docs"
+              className="border border-border bg-background px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Language docs &rarr;
+            </Link>
+            <a
+              href="/llms.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="border border-border bg-background px-3 py-1.5 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Agent spec (/llms.txt) &rarr;
+            </a>
+            <TrackedAnchor
+              href={SKILLS_SAFEAPP_URL}
+              trackTarget="safeapp"
+              trackPlacement="skills_install"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-emerald-800 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
+            >
+              Deploy on SafeApp &rarr;
+            </TrackedAnchor>
+          </div>
+        </section>
 
         {/* The problem */}
         <section className="prose-safescript mb-16">

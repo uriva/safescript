@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CopySnippet } from "@/components/copy-snippet";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { TrackedAnchor } from "@/components/tracked-link";
 import { SAFEAPP_URL } from "@/lib/analytics";
 import { BLOG_POSTS, getBlogPost } from "@/lib/blog";
 import { DEFAULT_OG_IMAGE, ogImage } from "@/lib/og";
+
+const BLOG_AGENT_PROMPT =
+  "Read https://app.safescript.cc/llms.txt and build + deploy a small live SafeApp dashboard in Safescript. Give me the live preview URL and claim link.";
 
 export const generateStaticParams = () =>
   BLOG_POSTS.map((post) => ({ slug: post.slug }));
@@ -115,6 +119,19 @@ const BlogPostPage = async ({
           <MarkdownContent content={post.content} trackPlacement="blog_inline" />
 
           <div className="mt-16 border-t border-border pt-8">
+            <div className="mb-6">
+              <CopySnippet
+                label="Try SafeApp with your AI agent"
+                description="Paste this into Claude Code, Cursor, Codex, or any coding agent — zero sign-in required."
+                text={BLOG_AGENT_PROMPT}
+                copyLabel="Copy prompt"
+                copiedLabel="✓ Copied"
+                wrap
+                eventName="blog_agent_prompt_copied"
+                eventProps={{ slug: post.slug }}
+              />
+            </div>
+
             <div className="flex flex-wrap items-center gap-3">
               <Link
                 href="/docs"

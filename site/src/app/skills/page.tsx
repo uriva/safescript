@@ -34,18 +34,18 @@ const code = {
 
 import formatContact from "./format.ss" perms {} hash "sha256:9f2a..."
 
-sync = (apiHost: string, dbHost: string, token: string): string => {
+sync = (token: string): string => {
   contacts = httpRequest({
-    host: apiHost,
+    host: "api.example.com",
     method: "GET",
     path: "/api/contacts",
     headers: { "authorization": token }
   })
-  parsed = jsonParse({ text: contacts })
+  parsed = jsonParse({ text: contacts.body })
   formatted = map(formatContact, parsed)
   body = jsonStringify({ value: formatted })
   httpRequest({
-    host: dbHost,
+    host: "db.example.com",
     method: "POST",
     path: "/api/bulk-upsert",
     body: body
@@ -63,14 +63,14 @@ formatContact = (contact: { first: string, last: string, email: string }): { nam
 
   check: `// check.ss — verify the CRM API is reachable
 
-check = (apiHost: string, token: string): boolean => {
+check = (token: string): boolean => {
   r = httpRequest({
-    host: apiHost,
+    host: "api.example.com",
     method: "GET",
     path: "/api/health",
     headers: { "authorization": token }
   })
-  parsed = jsonParse({ text: r })
+  parsed = jsonParse({ text: r.body })
   return parsed.ok == true
 }`,
 
@@ -78,16 +78,14 @@ check = (apiHost: string, token: string): boolean => {
 {
   name: "sync",
   params: [
-    { name: "apiHost", type: "string" },
-    { name: "dbHost", type: "string" },
     { name: "token", type: "string" }
   ],
-  hosts: ["apiHost", "dbHost"],
+  hosts: ["api.example.com", "db.example.com"],
   envReads: [],
   dataFlow: {
-    "host:apiHost": ["param:token"],
-    "host:dbHost": ["host:apiHost"],
-    "return": ["host:dbHost"]
+    "host:api.example.com": ["param:token"],
+    "host:db.example.com": ["param:token", "host:api.example.com"],
+    "return": ["param:token", "host:api.example.com"]
   }
 }`,
 };
@@ -221,11 +219,12 @@ const SkillsPage = () => (
           </div>
 
           <p>
-            The host can now make a decision. Does this skill need to read{" "}
-            <code>crm-token</code>? Yes, that&apos;s the whole point. Does it
-            contact the two hosts the caller passes in? Yes. Does it send the
-            CRM token to the CRM host? Yes. Does data from the CRM flow to the
-            database? Yes.
+            The host can now make a decision. Does this skill only contact the
+            two declared hosts (<code>api.example.com</code> and{" "}
+            <code>db.example.com</code>)? Yes. Does it read any ambient
+            environment secrets? No (<code>envReads</code> is empty). Does it
+            authenticate to the CRM with <code>token</code> and forward CRM
+            contacts to the database? Yes.
           </p>
           <p>
             All of that is knowable before execution. If a skill update adds a

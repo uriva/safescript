@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -14,6 +15,15 @@ const rehypeHighlightOptions = {
   languages: { safescript: safescriptLanguage },
   // Allow auto-detection to fall back when the fence doesn't match a known lang.
   detect: true,
+};
+
+const extractText = (node: React.ReactNode): string => {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(extractText).join("");
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return extractText(node.props.children);
+  }
+  return "";
 };
 
 const slugify = (text: string) =>
@@ -31,24 +41,12 @@ const MarkdownContent = ({ content }: { content: string }) => {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, rehypeHighlightOptions]]}
         components={{
-          h2: ({ children }) => {
-            const text = String(children);
-            const id = slugify(text);
-            return (
-              <h2 id={id}>
-                {children}
-              </h2>
-            );
-          },
-          h3: ({ children }) => {
-            const text = String(children);
-            const id = slugify(text);
-            return (
-              <h3 id={id}>
-                {children}
-              </h3>
-            );
-          },
+          h2: ({ children }) => (
+            <h2 id={slugify(extractText(children))}>{children}</h2>
+          ),
+          h3: ({ children }) => (
+            <h3 id={slugify(extractText(children))}>{children}</h3>
+          ),
           pre: ({ children, ...props }) => (
             <pre tabIndex={0} {...props}>
               {children}

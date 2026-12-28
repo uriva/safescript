@@ -1,3 +1,5 @@
+import { SAFEAPP_URL } from "@/lib/analytics";
+
 export type BlogMetric = {
   readonly label: string;
   readonly value: string;
@@ -130,7 +132,7 @@ Counting apples-to-apples (excluding static markdown doc templates and TypeScrip
 | **Split** (30 handlers) | 3,649 LOC | 2,376 LOC (2,241 + 135) | **-35%** | 135 LOC |
 | **Split core math** (\`settlement\` + \`currencies\` + \`fx\` + \`crypto\`) | 1,302 LOC | 861 LOC | **-34%** | 0 LOC |
 
-Both rewrites ended up with zero \`try/catch\`, zero \`async/await\`, zero \`for\`/\`while\` loops, zero \`let\`, and zero \`as any\`.
+Both rewrites ended up with zero \`try/catch\`, zero \`async/await\`, zero \`for\`/\`while\` loops, zero \`let\`, and zero \`as any\`. The same pattern shows up on smaller automation tasks in the [benchmark suite](/#benchmarks), and you can poke at the language and static verifier directly in the [live playground](/#playground).
 
 ## Where the complexity actually disappeared
 
@@ -254,6 +256,8 @@ Not everything belongs in safescript, and the two rewrites made the boundary cle
 - **Streaming and binary I/O**: WebSockets, SSE streams, and raw media buffers stay in the host.
 
 Most backend code isn't \`3^14\` bitmask DP or video transcoding. It's request validation, auth checks, database queries, calling a handful of known APIs, and reshaping JSON. Giving up Turing-completeness doesn't handicap that code. It strips out roughly a third of the noise and turns least-privilege security from a code-review wish into a startup check.
+
+If you want to ship a small tool, dashboard, or webhook in safescript without wiring up your own host, [SafeApp](${SAFEAPP_URL("blog_inline", "rewriting-two-backends-in-safescript")}) runs it as a hosted file-less app with zero sign-in.
 `.trim();
 
 export const BLOG_POSTS: readonly BlogPost[] = [

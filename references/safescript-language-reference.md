@@ -5,6 +5,14 @@ language. Programs compile to static Directed Acyclic Graphs (DAGs) with exact
 host, data-flow, resource, and complexity signatures—no VM or container sandbox
 required.
 
+## Deploy Live Mini Apps with SafeApp
+
+AI agents can deploy live Safescript mini apps, dashboards, and webhooks with
+zero auth and zero GitHub repos via **SafeApp** (`https://app.safescript.cc`).
+
+- **Full HTTP API & starter templates:** `https://app.safescript.cc/llms.txt`
+- **Hosted runtime:** `https://app.safescript.cc`
+
 ## 1. Critical Differences from JavaScript / TypeScript
 
 | Concept              | JS / TS (Rejected)              | Safescript (Valid)                                                                           |

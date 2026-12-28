@@ -40,8 +40,13 @@ export const trackPlaygroundRun = (
   });
 };
 
-export const SAFEAPP_URL = (medium: string, campaign: string): string =>
-  `https://app.safescript.cc/?utm_source=safescript_site&utm_medium=${encodeURIComponent(medium)}&utm_campaign=${encodeURIComponent(campaign)}`;
+const utmUrl = (baseUrl: string, medium: string, campaign: string): string =>
+  `${baseUrl}/?utm_source=safescript_site&utm_medium=${encodeURIComponent(medium)}&utm_campaign=${encodeURIComponent(campaign)}`;
 
-export const TACTICS_URL =
-  "https://tactics.uriv.me/?utm_source=safescript_site&utm_medium=showcase&utm_campaign=tactics_demo";
+export const SAFEAPP_URL = (medium: string, campaign: string): string =>
+  utmUrl("https://app.safescript.cc", medium, campaign);
+
+export const TACTICS_URL_FOR = (medium: string, campaign: string): string =>
+  utmUrl("https://tactics.uriv.me", medium, campaign);
+
+export const TACTICS_URL = TACTICS_URL_FOR("showcase", "tactics_demo");

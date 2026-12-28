@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark-dimmed.css";
 import safescriptLanguage from "./safescript-language";
+import { TrackedAnchor } from "./tracked-link";
 
 // Register the custom language with rehype-highlight (lowlight under the hood).
 // `safescript` aliases also catch the common ` ```ts ` / ` ```typescript `
@@ -32,7 +33,20 @@ const slugify = (text: string) =>
     .replace(/[^\w\s-]/g, "")
     .replace(/\s+/g, "-");
 
-const MarkdownContent = ({ content }: { content: string }) => {
+const resolveTrackTarget = (href?: string): string | null => {
+  if (!href || href.endsWith("/llms.txt")) return null;
+  if (href.startsWith("https://app.safescript.cc")) return "safeapp";
+  if (href.startsWith("https://tactics.uriv.me")) return "tactics";
+  return null;
+};
+
+const MarkdownContent = ({
+  content,
+  trackPlacement = "markdown_inline",
+}: {
+  content: string;
+  trackPlacement?: string;
+}) => {
   const withoutTitle = content.replace(/^# safescript\n+/, "");
 
   return (
@@ -41,6 +55,29 @@ const MarkdownContent = ({ content }: { content: string }) => {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, rehypeHighlightOptions]]}
         components={{
+          a: ({ node, href, children, ...props }) => {
+            void node;
+            const trackTarget = resolveTrackTarget(href);
+            if (trackTarget && href) {
+              return (
+                <TrackedAnchor
+                  href={href}
+                  trackTarget={trackTarget}
+                  trackPlacement={trackPlacement}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  {...props}
+                >
+                  {children}
+                </TrackedAnchor>
+              );
+            }
+            return (
+              <a href={href} {...props}>
+                {children}
+              </a>
+            );
+          },
           h2: ({ children }) => (
             <h2 id={slugify(extractText(children))}>{children}</h2>
           ),

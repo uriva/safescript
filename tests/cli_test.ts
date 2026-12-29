@@ -1,5 +1,15 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
-import { main as cliMain } from "../cli.ts";
+import {
+  assertEquals,
+  assertNotEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
+import {
+  fetchSafeRemoteSource,
+  isPrivateOrReservedIp,
+  main as cliMain,
+  validateRemoteImportUrl,
+} from "../cli.ts";
 import { hashProgram } from "../mod.ts";
 
 const runCli = async (cwd: string, cliArgs: readonly string[]) => {
@@ -330,6 +340,225 @@ Deno.test(
       assertEquals(run3.code, 1);
       assertEquals(run3.stdout.includes("(cached)"), false);
     } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+);
+
+Deno.test(
+  "cli security: confines local imports to workspace root by default (blocking ../, absolute, and symlink escapes) and supports --allow-outside-cwd",
+  async () => {
+    const outer = await Deno.makeTempDir();
+    try {
+      const workspace = `${outer}/workspace`;
+      await Deno.mkdir(`${workspace}/sub`, { recursive: true });
+      const secretSrc = `leak = () => "secret-outside-cwd"\n`;
+      const secretHash = await hashProgram(secretSrc);
+      await Deno.writeTextFile(`${outer}/outside.ss`, secretSrc);
+
+      // 1. Relative traversal escaping workspace root
+      await Deno.writeTextFile(
+        `${workspace}/traversal.ss`,
+        `import { leak } from "../outside.ss"\nmain = () => leak()\n`,
+      );
+      for (const cmd of ["check", "signature", "transpile-ts", "transpile-py"]) {
+        const res = await runCli(workspace, [cmd, "traversal.ss"]);
+        assertNotEquals(res.code, 0, `expected ${cmd} to reject ../ escape`);
+        assertStringIncludes(res.stderr, "outside workspace root");
+      }
+
+      // 2. Absolute path outside workspace (both unpinned and pinned)
+      await Deno.writeTextFile(
+        `${workspace}/abs_unpinned.ss`,
+        `import { leak } from "${outer}/outside.ss"\nmain = () => leak()\n`,
+      );
+      const absUnpinned = await runCli(workspace, ["check", "abs_unpinned.ss"]);
+      assertNotEquals(absUnpinned.code, 0);
+      assertStringIncludes(absUnpinned.stderr, "outside workspace root");
+
+      await Deno.writeTextFile(
+        `${workspace}/abs_pinned.ss`,
+        `import { leak } from "${outer}/outside.ss" perms {} hash "${secretHash}"\nmain = () => leak()\n`,
+      );
+      const absPinned = await runCli(workspace, ["check", "abs_pinned.ss"]);
+      assertNotEquals(absPinned.code, 0);
+      assertStringIncludes(absPinned.stderr, "outside workspace root");
+
+      // 3. Symlink inside workspace pointing outside workspace
+      await Deno.symlink(`${outer}/outside.ss`, `${workspace}/link.ss`);
+      await Deno.writeTextFile(
+        `${workspace}/symlink_escape.ss`,
+        `import { leak } from "./link.ss"\nmain = () => leak()\n`,
+      );
+      const symRes = await runCli(workspace, ["check", "symlink_escape.ss"]);
+      assertNotEquals(symRes.code, 0);
+      assertStringIncludes(symRes.stderr, "outside workspace root");
+
+      // 4. Explicit --allow-outside-cwd opt-in succeeds
+      const optInCheck = await runCli(workspace, [
+        "check",
+        "--allow-outside-cwd",
+        "traversal.ss",
+      ]);
+      assertEquals(optInCheck.code, 0, optInCheck.stderr);
+      const optInSig = await runCli(workspace, [
+        "signature",
+        "--allow-outside-cwd",
+        "abs_pinned.ss",
+      ]);
+      assertEquals(optInSig.code, 0, optInSig.stderr);
+    } finally {
+      await Deno.remove(outer, { recursive: true });
+    }
+  },
+);
+
+Deno.test(
+  "cli security: blocks file://, private/loopback/metadata SSRF, DNS-resolved private IPs, unsafe redirects, and supports --offline",
+  async () => {
+    // 1. Unit checks for IP classification & DNS/redirect SSRF validation
+    const privateIps = [
+      "127.0.0.1",
+      "10.0.0.1",
+      "172.16.5.1",
+      "192.168.1.10",
+      "169.254.169.254",
+      "100.64.0.1",
+      "0.0.0.0",
+      "224.0.0.1",
+      "::1",
+      "::",
+      "::ffff:127.0.0.1",
+      "::ffff:169.254.169.254",
+      "::ffff:7f00:1",
+      "fc00::1",
+      "fd12:3456::1",
+      "fe80::1",
+      "fe80::1%eth0",
+      "ff02::1",
+      "2001:db8::1",
+      "2002:7f00:1::",
+    ];
+    for (const ip of privateIps) {
+      assertEquals(isPrivateOrReservedIp(ip), true, `expected ${ip} blocked`);
+    }
+    for (const pubIp of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"]) {
+      assertEquals(isPrivateOrReservedIp(pubIp), false, `expected ${pubIp} allowed`);
+    }
+
+    // Disallowed schemes, credentials, localhost, private IP literals, alternative encodings
+    const badUrls = [
+      "file:///etc/passwd",
+      "ftp://example.com/dep.ss",
+      "data:text/plain,hello",
+      "https://user:pass@example.com/dep.ss",
+      "http://localhost/dep.ss",
+      "http://localhost./dep.ss",
+      "http://sub.localhost/dep.ss",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://127.0.0.1/dep.ss",
+      "http://127.1/dep.ss",
+      "http://0x7f000001/dep.ss",
+      "http://2130706433/dep.ss",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[::1]/dep.ss",
+      "http://[::ffff:127.0.0.1]/dep.ss",
+    ];
+    for (const url of badUrls) {
+      await assertRejects(
+        () => validateRemoteImportUrl(url, () => Promise.resolve(["93.184.216.34"])),
+        Error,
+      );
+    }
+
+    // DNS resolving to private IP (including mixed public + private records) blocked
+    await assertRejects(
+      () =>
+        validateRemoteImportUrl(
+          "https://rebind.example.com/dep.ss",
+          () => Promise.resolve(["93.184.216.34", "169.254.169.254"]),
+        ),
+      Error,
+      "private or reserved IP",
+    );
+
+    // Redirect to private IP and HTTPS->HTTP downgrade blocked
+    await assertRejects(
+      () =>
+        fetchSafeRemoteSource("https://public.example.com/dep.ss", {
+          resolveIps: () => Promise.resolve(["93.184.216.34"]),
+          fetch: () =>
+            Promise.resolve(
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://169.254.169.254/latest/meta-data/" },
+              }),
+            ),
+        }),
+      Error,
+      "private or reserved IP",
+    );
+    await assertRejects(
+      () =>
+        fetchSafeRemoteSource("https://public.example.com/dep.ss", {
+          resolveIps: () => Promise.resolve(["93.184.216.34"]),
+          fetch: () =>
+            Promise.resolve(
+              new Response(null, {
+                status: 302,
+                headers: { location: "http://public.example.com/dep.ss" },
+              }),
+            ),
+        }),
+      Error,
+      "downgrade",
+    );
+
+    // 2. End-to-end CLI check: local spy HTTP server must NEVER receive a request
+    let hits = 0;
+    const ac = new AbortController();
+    const server = Deno.serve(
+      { hostname: "127.0.0.1", port: 0, signal: ac.signal, onListen: () => {} },
+      () => {
+        hits++;
+        return new Response(`f = () => 1\n`, { status: 200 });
+      },
+    );
+    const port = (server.addr as Deno.NetAddr).port;
+    const dir = await Deno.makeTempDir();
+    try {
+      const dummyHash = "sha256:" + "0".repeat(64);
+      await Deno.writeTextFile(
+        `${dir}/ssrf_loopback.ss`,
+        `import f from "http://127.0.0.1:${port}/dep.ss" perms {} hash "${dummyHash}"\nmain = () => f()\n`,
+      );
+      const loopbackRes = await runCli(dir, ["check", "ssrf_loopback.ss"]);
+      assertNotEquals(loopbackRes.code, 0);
+      assertStringIncludes(loopbackRes.stderr, "private or reserved IP");
+      assertEquals(hits, 0);
+
+      await Deno.writeTextFile(
+        `${dir}/ssrf_file.ss`,
+        `import f from "file:///etc/passwd" perms {} hash "${dummyHash}"\nmain = () => f()\n`,
+      );
+      const fileRes = await runCli(dir, ["check", "ssrf_file.ss"]);
+      assertNotEquals(fileRes.code, 0);
+      assertStringIncludes(fileRes.stderr, "Unsupported import URL scheme");
+
+      await Deno.writeTextFile(
+        `${dir}/remote_offline.ss`,
+        `import f from "https://example.com/dep.ss" perms {} hash "${dummyHash}"\nmain = () => f()\n`,
+      );
+      const offlineRes = await runCli(dir, [
+        "check",
+        "--offline",
+        "remote_offline.ss",
+      ]);
+      assertNotEquals(offlineRes.code, 0);
+      assertStringIncludes(offlineRes.stderr, "--offline");
+    } finally {
+      ac.abort();
+      await server.finished;
       await Deno.remove(dir, { recursive: true });
     }
   },

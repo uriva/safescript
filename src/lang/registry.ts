@@ -1,17 +1,29 @@
-import type { DagOp } from "../types.ts";
+import type { DagOp, ExecutionContext } from "../types.ts";
 import * as pure from "../ops/pure.ts";
 import * as crypto from "../ops/crypto.ts";
 import * as io from "../ops/io.ts";
 import * as source from "../ops/source.ts";
+
+export type OpExecContext = {
+  readonly ctx?: ExecutionContext;
+  readonly steps: { count: number };
+  readonly depth: number;
+  readonly maxSteps: number;
+};
 
 export type OpEntry = {
   readonly staticFields: ReadonlySet<string>;
   readonly unaryField: string | null;
   readonly resolveStaticParams?: (
     params: Record<string, unknown>,
+    dynamicKeys?: ReadonlySet<string>,
   ) => Record<string, unknown>;
   // deno-lint-ignore no-explicit-any
   readonly create: (staticParams: Record<string, unknown>) => DagOp<any, any>;
+  readonly runWithExec?: (
+    inputs: Record<string, unknown>,
+    exec: OpExecContext,
+  ) => Promise<unknown>;
 };
 
 // deno-lint-ignore no-explicit-any
@@ -31,6 +43,7 @@ const factory = (
   unaryField: string | null = null,
   resolveStaticParams?: (
     params: Record<string, unknown>,
+    dynamicKeys?: ReadonlySet<string>,
   ) => Record<string, unknown>,
 ): OpEntry => ({
   staticFields: new Set(staticFields),
@@ -41,12 +54,30 @@ const factory = (
 
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
+const resolveSubdomainMode = (
+  params: Record<string, unknown>,
+  dynamicKeys?: ReadonlySet<string>,
+): io.SubdomainMode => {
+  if (dynamicKeys?.has("subdomain")) return "wildcard";
+  if (Object.hasOwn(params, "subdomain")) {
+    const raw = params.subdomain;
+    if (typeof raw !== "string") {
+      throw new Error(`Invalid subdomain '${String(raw)}'`);
+    }
+    io.validateSubdomain(raw);
+    return { fixed: raw };
+  }
+  return "none";
+};
+
 const resolveHttpStaticParams = (
   params: Record<string, unknown>,
+  dynamicKeys?: ReadonlySet<string>,
 ): Record<string, unknown> => {
   if (params.host === "") {
     throw new Error("Invalid declared host ''");
   }
+  const subdomainMode = resolveSubdomainMode(params, dynamicKeys);
   const hasHost = params.host !== undefined;
   const hasUrl = typeof params.url === "string" && params.url.length > 0;
 
@@ -69,16 +100,32 @@ const resolveHttpStaticParams = (
         throw new Error("HTTP URL must not include credentials");
       }
       const colonIdx = declaredHost.indexOf(":");
-      const expectedHostname = colonIdx >= 0
+      const baseHostname = colonIdx >= 0
         ? declaredHost.slice(0, colonIdx)
         : declaredHost;
       const expectedPort = colonIdx >= 0
         ? declaredHost.slice(colonIdx + 1)
         : "";
-      if (parsed.hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
-        throw new Error(
-          `Static URL host '${parsed.hostname}' does not match declared host '${expectedHostname}'`,
-        );
+      const parsedHostLower = parsed.hostname.toLowerCase();
+      if (subdomainMode === "wildcard") {
+        const suffix = `.${baseHostname.toLowerCase()}`;
+        if (
+          !parsedHostLower.endsWith(suffix) ||
+          parsedHostLower.length <= suffix.length
+        ) {
+          throw new Error(
+            `Static URL host '${parsed.hostname}' does not match declared wildcard host '*.${baseHostname}'`,
+          );
+        }
+      } else {
+        const expectedHostname = typeof subdomainMode === "object"
+          ? `${subdomainMode.fixed}.${baseHostname}`
+          : baseHostname;
+        if (parsedHostLower !== expectedHostname.toLowerCase()) {
+          throw new Error(
+            `Static URL host '${parsed.hostname}' does not match declared host '${expectedHostname}'`,
+          );
+        }
       }
       const defaultPort = parsed.protocol === "https:" ? "443" : "80";
       if (expectedPort) {
@@ -100,15 +147,20 @@ const resolveHttpStaticParams = (
         `Invalid relative URL '${rawUrl}': must not start with '//' or '/\\'`,
       );
     }
-    return params;
+    return { ...params, subdomainMode };
   }
 
   if (hasHost) {
     io.validateDeclaredHost(String(params.host));
-    return params;
+    return { ...params, subdomainMode };
   }
 
   if (hasUrl) {
+    if (subdomainMode !== "none") {
+      throw new Error(
+        "httpRequest with 'subdomain' must declare 'host' explicitly",
+      );
+    }
     const rawUrl = String(params.url);
     const urlObj = (() => {
       try {
@@ -127,10 +179,10 @@ const resolveHttpStaticParams = (
       ? `${urlObj.hostname}:${urlObj.port}`
       : urlObj.hostname;
     io.validateDeclaredHost(derivedHost);
-    return { ...params, host: derivedHost };
+    return { ...params, host: derivedHost, subdomainMode };
   }
 
-  return params;
+  return { ...params, subdomainMode };
 };
 
 export const builtinRegistry: ReadonlyMap<string, OpEntry> = new Map<
@@ -244,7 +296,10 @@ export const builtinRegistry: ReadonlyMap<string, OpEntry> = new Map<
     "httpRequest",
     factory(
       ["host"],
-      (p) => io.httpRequest(p.host as string),
+      (p) =>
+        io.httpRequest(p.host as string, {
+          subdomainMode: p.subdomainMode as io.SubdomainMode | undefined,
+        }),
       "url",
       resolveHttpStaticParams,
     ),

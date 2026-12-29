@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import type { ComplexityExpr } from "./lang/complexity.ts";
 
 export type OpTag =
   | "pure"
@@ -30,6 +31,17 @@ export type Manifest = {
   // Accessing `.company` on a `record` emits `<prefix>.company`, while passing
   // the unprojected record or indexing dynamically emits `<prefix>.*`.
   readonly emitsShape?: LabelShape;
+  // Optional non-parameter sink data flows preserved across pinned imports
+  // (maps `host:<h>` to labels such as `secret:*`, `db:*`, `owner:*`).
+  readonly dataFlow?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly explicitDataFlow?: ReadonlyMap<string, ReadonlySet<string>>;
+  // Optional non-parameter return taint labels preserved across pinned imports
+  // (kept separate from `emits` so host/env/db-column labels don't pollute `effects`).
+  readonly returnSources?: ReadonlySet<string>;
+  // Optional symbolic complexity expression and parameter names preserved
+  // across pinned imports so callers substitute actual argument sizes.
+  readonly complexity?: ComplexityExpr;
+  readonly complexityParams?: readonly string[];
   readonly memoryBytes: number;
   readonly runtimeMs: number;
   readonly diskBytes: number;

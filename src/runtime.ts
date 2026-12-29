@@ -10,7 +10,11 @@ import type { Program } from "./lang/ast.ts";
 import { bundleProgram, type LoadSource } from "./lang/bundle.ts";
 import { interpret } from "./lang/interpreter.ts";
 import { builtinRegistry, type OpEntry } from "./lang/registry.ts";
-import { computeSignature, type Signature } from "./lang/signature.ts";
+import {
+  computeSignature,
+  hostAllowed,
+  type Signature,
+} from "./lang/signature.ts";
 
 const defaultResources: ResourceBounds = {
   memoryBytes: 4096,
@@ -260,9 +264,9 @@ export const createRuntime = (config: {
       const sig = await signature(p.module, p.fn);
       const violations: string[] = [];
 
-      const allowedHosts = p.allowedHosts ?? [];
+      const allowedHosts = new Set(p.allowedHosts ?? []);
       for (const host of sig.hosts) {
-        if (!allowedHosts.includes(host)) {
+        if (!hostAllowed(host, allowedHosts)) {
           violations.push(`Disallowed host '${host}'`);
         }
       }
@@ -293,7 +297,8 @@ export const createRuntime = (config: {
         for (const src of sources) {
           if (!src.startsWith("secret:")) continue;
           const secretName = src.slice("secret:".length);
-          if (!(secretHosts[secretName] ?? []).includes(host)) {
+          const allowedForSecret = new Set(secretHosts[secretName] ?? []);
+          if (!hostAllowed(host, allowedForSecret)) {
             violations.push(
               `Explicit flow of '${src}' to disallowed host '${host}'`,
             );

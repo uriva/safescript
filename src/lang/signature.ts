@@ -206,15 +206,22 @@ const mergeShapes = (a: ValueShape, b: ValueShape): ValueShape => {
   return leafShape(unionSources(collapseShape(a), collapseShape(b)));
 };
 
+const isAutoUnwrapField = (field: string): boolean =>
+  field === "value" || field === "result" || field === "obj";
+
 const projectDotShape = (shape: ValueShape, field: string): ValueShape => {
   switch (shape.kind) {
     case "leaf":
       return shape;
     case "record":
+      if (isAutoUnwrapField(field)) return shape;
       return leafShape(
         unionSources(new Set([`${shape.prefix}.${field}`]), shape.extra),
       );
     case "object": {
+      if (!shape.fields.has(field) && isAutoUnwrapField(field)) {
+        return mergeShapes(shape, addExtraToShape(shape.fallback, shape.extra));
+      }
       const sub = shape.fields.get(field) ?? shape.fallback;
       return addExtraToShape(sub, shape.extra);
     }
@@ -277,9 +284,9 @@ const addToSink = (
   }
 };
 
-const substituteComplexity = (
+const substituteComplexityByNames = (
   expr: ComplexityExpr,
-  params: readonly Param[],
+  paramNames: readonly string[],
   paramSizes: ComplexityExpr[],
 ): ComplexityExpr => {
   const resultTerms: ComplexityTerm[] = [];
@@ -287,7 +294,7 @@ const substituteComplexity = (
     const coeff = t.coeff;
     const remainingVars: string[] = [];
     const subExpr = t.vars.reduce<ComplexityExpr>((acc, v) => {
-      const paramIdx = params.findIndex((p) => v === `param:${p.name}`);
+      const paramIdx = paramNames.findIndex((p) => v === `param:${p}`);
       if (paramIdx >= 0 && paramIdx < paramSizes.length) {
         return multiply(acc, paramSizes[paramIdx]);
       }
@@ -304,10 +311,23 @@ const substituteComplexity = (
   return normalize({ terms: resultTerms });
 };
 
+const substituteComplexity = (
+  expr: ComplexityExpr,
+  params: readonly Param[],
+  paramSizes: ComplexityExpr[],
+): ComplexityExpr =>
+  substituteComplexityByNames(
+    expr,
+    params.map((p) => p.name),
+    paramSizes,
+  );
+
 const typeSizeVar = (paramName: string, type: TypeExpr): ComplexityExpr => {
   switch (type.kind) {
     case "primitive":
-      return type.name === "string" ? variable(`param:${paramName}`) : one;
+      return type.name === "string" || type.name === "inferred"
+        ? variable(`param:${paramName}`)
+        : one;
     case "array":
       return variable(`param:${paramName}`);
     case "object":
@@ -940,6 +960,63 @@ const resolveFnCandidates = (
   );
 };
 
+const analyzeFnCandidates = (
+  v: Value,
+  state: AnalysisState,
+  registry: ReadonlyMap<string, OpEntry>,
+  fns: FnMap,
+  analyzing?: Set<string>,
+): {
+  readonly candidates: readonly ResolvedFnTarget[];
+  readonly sources: ReadonlySet<string>;
+  readonly complexity: ComplexityExpr;
+} => {
+  if (v.kind === "override") {
+    return {
+      candidates: [resolveCandidateTarget({ kind: "override", value: v }, fns)],
+      sources: new Set(),
+      complexity: zero,
+    };
+  }
+  if (v.kind === "ternary") {
+    const cond = analyzeValue(v.condition, state, registry, fns, analyzing);
+    const prePc = state.pcSources;
+    if (state.trackImplicitPc && cond.sources.size > 0) {
+      state.pcSources = unionSources(prePc, cond.sources);
+    }
+    const { thenRes, elseRes } = (() => {
+      try {
+        return {
+          thenRes: analyzeFnCandidates(v.then, state, registry, fns, analyzing),
+          elseRes: analyzeFnCandidates(v.else, state, registry, fns, analyzing),
+        };
+      } finally {
+        state.pcSources = prePc;
+      }
+    })();
+    return {
+      candidates: [...thenRes.candidates, ...elseRes.candidates],
+      sources: unionSources(cond.sources, thenRes.sources, elseRes.sources),
+      complexity: add(
+        cond.complexity,
+        maxExpr(thenRes.complexity, elseRes.complexity),
+      ),
+    };
+  }
+  if (v.kind === "reference") {
+    const candidates = resolveFnCandidates(v, state, fns);
+    const refAnalysis = analyzeValue(v, state, registry, fns, analyzing);
+    return {
+      candidates,
+      sources: refAnalysis.sources,
+      complexity: zero,
+    };
+  }
+  throw new Error(
+    `Callable slot must be a function reference or override(...), got ${v.kind}`,
+  );
+};
+
 const extractAssignmentCandidates = (
   v: Value,
   state: AnalysisState,
@@ -1038,7 +1115,19 @@ const analyzeValue = (
     }
     case "binary_op": {
       const left = analyzeValue(value.left, state, registry, fns, analyzing);
-      const right = analyzeValue(value.right, state, registry, fns, analyzing);
+      const prePc = state.pcSources;
+      const shortCircuits = value.op === "&&" || value.op === "||" ||
+        value.op === "??";
+      if (shortCircuits && state.trackImplicitPc && left.sources.size > 0) {
+        state.pcSources = unionSources(prePc, left.sources);
+      }
+      const right = (() => {
+        try {
+          return analyzeValue(value.right, state, registry, fns, analyzing);
+        } finally {
+          state.pcSources = prePc;
+        }
+      })();
       const sources = unionSources(left.sources, right.sources);
       return {
         sources,
@@ -1070,8 +1159,20 @@ const analyzeValue = (
         fns,
         analyzing,
       );
-      const then_ = analyzeValue(value.then, state, registry, fns, analyzing);
-      const else_ = analyzeValue(value.else, state, registry, fns, analyzing);
+      const prePc = state.pcSources;
+      if (state.trackImplicitPc && cond.sources.size > 0) {
+        state.pcSources = unionSources(prePc, cond.sources);
+      }
+      const { then_, else_ } = (() => {
+        try {
+          return {
+            then_: analyzeValue(value.then, state, registry, fns, analyzing),
+            else_: analyzeValue(value.else, state, registry, fns, analyzing),
+          };
+        } finally {
+          state.pcSources = prePc;
+        }
+      })();
       const shape = state.trackImplicitPc
         ? addExtraToShape(mergeShapes(then_.shape, else_.shape), cond.sources)
         : mergeShapes(then_.shape, else_.shape);
@@ -1135,65 +1236,86 @@ const analyzeValue = (
         analyzing,
       );
     case "map": {
+      const fnTarget = analyzeFnCandidates(
+        value.fn,
+        state,
+        registry,
+        fns,
+        analyzing,
+      );
       const array = analyzeValue(value.array, state, registry, fns, analyzing);
       const capAnalyses = (value.captures ?? []).map((c) =>
         analyzeValue(c.value, state, registry, fns, analyzing)
       );
-      const candidates = resolveFnCandidates(value.fn, state, fns);
+      const candidates = fnTarget.candidates;
       const elemShape = elementShapeOf(array.shape);
       const capShapes = capAnalyses.map((c) => c.shape);
       const capSizes = capAnalyses.map((c) => c.size);
+      const arrStructTaint = array.shape.kind === "array"
+        ? array.shape.extra
+        : collapseShape(array.shape);
+      const prePc = state.pcSources;
+      if (state.trackImplicitPc) {
+        const extraPc = unionSources(fnTarget.sources, arrStructTaint);
+        if (extraPc.size > 0) state.pcSources = unionSources(prePc, extraPc);
+      }
 
-      const candResults = candidates.map((resolved) => {
-        const fn = resolved.fn;
-        const localFns = resolved.fns;
-        const hasIndex = fn.params.length - capAnalyses.length === 2;
-        const positionalShapes = hasIndex
-          ? [elemShape, emptyShape, ...capShapes]
-          : [elemShape, ...capShapes];
-        const paramSizes = hasIndex
-          ? [array.size, one, ...capSizes]
-          : [array.size, ...capSizes];
-        const paramShapes = new Map<string, ValueShape>(
-          fn.params.map((p, idx) => [
-            p.name,
-            positionalShapes[idx] ?? emptyShape,
-          ]),
-        );
-        const fnRes = analyzeFnWithShapes(
-          fn,
-          registry,
-          localFns,
-          analyzing,
-          paramShapes,
-          state.trackImplicitPc,
-        );
-        const fnSig = fnRes.sig;
-        for (const h of fnSig.hosts) {
-          state.hosts.add(h);
-          if (state.pcSources.size > 0) {
-            addToSink(state, `host:${h}`, state.pcSources);
-          }
+      const candResults = (() => {
+        try {
+          return candidates.map((resolved) => {
+            const fn = resolved.fn;
+            const localFns = resolved.fns;
+            const hasIndex = fn.params.length - capAnalyses.length === 2;
+            const positionalShapes = hasIndex
+              ? [elemShape, emptyShape, ...capShapes]
+              : [elemShape, ...capShapes];
+            const paramSizes = hasIndex
+              ? [array.size, one, ...capSizes]
+              : [array.size, ...capSizes];
+            const paramShapes = new Map<string, ValueShape>(
+              fn.params.map((p, idx) => [
+                p.name,
+                positionalShapes[idx] ?? emptyShape,
+              ]),
+            );
+            const fnRes = analyzeFnWithShapes(
+              fn,
+              registry,
+              localFns,
+              analyzing,
+              paramShapes,
+              state.trackImplicitPc,
+            );
+            const fnSig = fnRes.sig;
+            for (const h of fnSig.hosts) {
+              state.hosts.add(h);
+              if (state.pcSources.size > 0) {
+                addToSink(state, `host:${h}`, state.pcSources);
+              }
+            }
+            for (const e of fnSig.envReads) state.envReads.add(e);
+            for (const ef of fnSig.effects) state.effects.add(ef);
+            for (const [sink, sources] of fnSig.dataFlow) {
+              if (sink === "return") continue;
+              addToSink(state, sink, sources);
+            }
+            state.memoryBytes += fnSig.memoryBytes;
+            state.runtimeMs += fnSig.runtimeMs;
+            state.diskBytes += fnSig.diskBytes;
+            const fnComplexity = substituteComplexity(
+              fnSig.complexity,
+              fn.params,
+              paramSizes,
+            );
+            return {
+              returnShape: fnRes.returnShape,
+              mapComplexity: multiply(array.size, fnComplexity),
+            };
+          });
+        } finally {
+          state.pcSources = prePc;
         }
-        for (const e of fnSig.envReads) state.envReads.add(e);
-  for (const ef of fnSig.effects) state.effects.add(ef);
-        for (const [sink, sources] of fnSig.dataFlow) {
-          if (sink === "return") continue;
-          addToSink(state, sink, sources);
-        }
-        state.memoryBytes += fnSig.memoryBytes;
-        state.runtimeMs += fnSig.runtimeMs;
-        state.diskBytes += fnSig.diskBytes;
-        const fnComplexity = substituteComplexity(
-          fnSig.complexity,
-          fn.params,
-          paramSizes,
-        );
-        return {
-          returnShape: fnRes.returnShape,
-          mapComplexity: multiply(array.size, fnComplexity),
-        };
-      });
+      })();
 
       const mergedElemShape = candResults
         .map((r) => r.returnShape)
@@ -1201,16 +1323,23 @@ const analyzeValue = (
       const totalMapComplexity = add(
         ...candResults.map((r) => r.mapComplexity),
       );
+      const mapExtra: ReadonlySet<string> = state.trackImplicitPc
+        ? unionSources(
+          array.shape.kind === "array" ? array.shape.extra : new Set<string>(),
+          fnTarget.sources,
+        )
+        : (array.shape.kind === "array" ? array.shape.extra : new Set<string>());
       const shape: ValueShape = {
         kind: "array",
         element: mergedElemShape,
-        extra: array.shape.kind === "array" ? array.shape.extra : new Set(),
+        extra: mapExtra,
       };
       return {
         sources: collapseShape(shape),
         shape,
         size: array.size,
         complexity: add(
+          fnTarget.complexity,
           array.complexity,
           ...capAnalyses.map((c) => c.complexity),
           totalMapComplexity,
@@ -1218,68 +1347,90 @@ const analyzeValue = (
       };
     }
     case "filter": {
+      const fnTarget = analyzeFnCandidates(
+        value.fn,
+        state,
+        registry,
+        fns,
+        analyzing,
+      );
       const array = analyzeValue(value.array, state, registry, fns, analyzing);
       const capAnalyses = (value.captures ?? []).map((c) =>
         analyzeValue(c.value, state, registry, fns, analyzing)
       );
-      const candidates = resolveFnCandidates(value.fn, state, fns);
+      const candidates = fnTarget.candidates;
       const elemShape = elementShapeOf(array.shape);
       const capShapes = capAnalyses.map((c) => c.shape);
       const capSizes = capAnalyses.map((c) => c.size);
+      const arrStructTaint = array.shape.kind === "array"
+        ? array.shape.extra
+        : collapseShape(array.shape);
+      const prePc = state.pcSources;
+      if (state.trackImplicitPc) {
+        const extraPc = unionSources(fnTarget.sources, arrStructTaint);
+        if (extraPc.size > 0) state.pcSources = unionSources(prePc, extraPc);
+      }
 
-      const candResults = candidates.map((resolved) => {
-        const fn = resolved.fn;
-        const localFns = resolved.fns;
-        const hasIndex = fn.params.length - capAnalyses.length === 2;
-        const positionalShapes = hasIndex
-          ? [elemShape, emptyShape, ...capShapes]
-          : [elemShape, ...capShapes];
-        // Scale inner element size with array.size so nested filter/map/reduce
-        // properly increases polynomial degree instead of collapsing to O(1).
-        const paramSizes = hasIndex
-          ? [array.size, one, ...capSizes]
-          : [array.size, ...capSizes];
-        const paramShapes = new Map<string, ValueShape>(
-          fn.params.map((p, idx) => [
-            p.name,
-            positionalShapes[idx] ?? emptyShape,
-          ]),
-        );
-        const fnSig = analyzeFnWithShapes(
-          fn,
-          registry,
-          localFns,
-          analyzing,
-          paramShapes,
-          state.trackImplicitPc,
-        ).sig;
-        for (const h of fnSig.hosts) {
-          state.hosts.add(h);
-          if (state.pcSources.size > 0) {
-            addToSink(state, `host:${h}`, state.pcSources);
-          }
+      const candResults = (() => {
+        try {
+          return candidates.map((resolved) => {
+            const fn = resolved.fn;
+            const localFns = resolved.fns;
+            const hasIndex = fn.params.length - capAnalyses.length === 2;
+            const positionalShapes = hasIndex
+              ? [elemShape, emptyShape, ...capShapes]
+              : [elemShape, ...capShapes];
+            // Scale inner element size with array.size so nested filter/map/reduce
+            // properly increases polynomial degree instead of collapsing to O(1).
+            const paramSizes = hasIndex
+              ? [array.size, one, ...capSizes]
+              : [array.size, ...capSizes];
+            const paramShapes = new Map<string, ValueShape>(
+              fn.params.map((p, idx) => [
+                p.name,
+                positionalShapes[idx] ?? emptyShape,
+              ]),
+            );
+            const fnSig = analyzeFnWithShapes(
+              fn,
+              registry,
+              localFns,
+              analyzing,
+              paramShapes,
+              state.trackImplicitPc,
+            ).sig;
+            for (const h of fnSig.hosts) {
+              state.hosts.add(h);
+              if (state.pcSources.size > 0) {
+                addToSink(state, `host:${h}`, state.pcSources);
+              }
+            }
+            for (const e of fnSig.envReads) state.envReads.add(e);
+            for (const ef of fnSig.effects) state.effects.add(ef);
+            for (const [sink, sources] of fnSig.dataFlow) {
+              if (sink === "return") continue;
+              addToSink(state, sink, sources);
+            }
+            state.memoryBytes += fnSig.memoryBytes;
+            state.runtimeMs += fnSig.runtimeMs;
+            state.diskBytes += fnSig.diskBytes;
+            const fnComplexity = substituteComplexity(
+              fnSig.complexity,
+              fn.params,
+              paramSizes,
+            );
+            return {
+              predSources: fnSig.sources,
+              filterComplexity: multiply(array.size, fnComplexity),
+            };
+          });
+        } finally {
+          state.pcSources = prePc;
         }
-        for (const e of fnSig.envReads) state.envReads.add(e);
-  for (const ef of fnSig.effects) state.effects.add(ef);
-        for (const [sink, sources] of fnSig.dataFlow) {
-          if (sink === "return") continue;
-          addToSink(state, sink, sources);
-        }
-        state.memoryBytes += fnSig.memoryBytes;
-        state.runtimeMs += fnSig.runtimeMs;
-        state.diskBytes += fnSig.diskBytes;
-        const fnComplexity = substituteComplexity(
-          fnSig.complexity,
-          fn.params,
-          paramSizes,
-        );
-        return {
-          predSources: fnSig.sources,
-          filterComplexity: multiply(array.size, fnComplexity),
-        };
-      });
+      })();
 
       const predTaint = unionSources(
+        fnTarget.sources,
         ...candResults.map((r) => r.predSources),
         ...capAnalyses.map((c) => c.sources),
       );
@@ -1291,6 +1442,7 @@ const analyzeValue = (
         shape: outShape,
         size: array.size,
         complexity: add(
+          fnTarget.complexity,
           array.complexity,
           ...capAnalyses.map((c) => c.complexity),
           ...candResults.map((r) => r.filterComplexity),
@@ -1298,6 +1450,13 @@ const analyzeValue = (
       };
     }
     case "reduce": {
+      const fnTarget = analyzeFnCandidates(
+        value.fn,
+        state,
+        registry,
+        fns,
+        analyzing,
+      );
       const array = analyzeValue(value.array, state, registry, fns, analyzing);
       const initial = analyzeValue(
         value.initial,
@@ -1309,7 +1468,7 @@ const analyzeValue = (
       const capAnalyses = (value.captures ?? []).map((c) =>
         analyzeValue(c.value, state, registry, fns, analyzing)
       );
-      const candidates = resolveFnCandidates(value.fn, state, fns);
+      const candidates = fnTarget.candidates;
       const elemShape = elementShapeOf(array.shape);
       const capShapes = capAnalyses.map((c) => c.shape);
       // Scale accumulator & element sizes with array.size so nested reductions
@@ -1319,77 +1478,98 @@ const analyzeValue = (
         array.size,
         ...capAnalyses.map((c) => c.size),
       ];
+      const arrStructTaint = array.shape.kind === "array"
+        ? array.shape.extra
+        : collapseShape(array.shape);
+      const prePc = state.pcSources;
+      if (state.trackImplicitPc) {
+        const extraPc = unionSources(fnTarget.sources, arrStructTaint);
+        if (extraPc.size > 0) state.pcSources = unionSources(prePc, extraPc);
+      }
 
-      const candResults = candidates.map((resolved) => {
-        const fn = resolved.fn;
-        const localFns = resolved.fns;
-        const pass1Positional = [initial.shape, elemShape, ...capShapes];
-        const pass1Shapes = new Map<string, ValueShape>(
-          fn.params.map((p, idx) => [
-            p.name,
-            pass1Positional[idx] ?? emptyShape,
-          ]),
-        );
-        const pass1 = analyzeFnWithShapes(
-          fn,
-          registry,
-          localFns,
-          analyzing,
-          pass1Shapes,
-          state.trackImplicitPc,
-        );
-        const accMerged = mergeShapes(initial.shape, pass1.returnShape);
-        const pass2Positional = [accMerged, elemShape, ...capShapes];
-        const pass2Shapes = new Map<string, ValueShape>(
-          fn.params.map((p, idx) => [
-            p.name,
-            pass2Positional[idx] ?? emptyShape,
-          ]),
-        );
-        const pass2 = analyzeFnWithShapes(
-          fn,
-          registry,
-          localFns,
-          analyzing,
-          pass2Shapes,
-          state.trackImplicitPc,
-        );
-        const fnSig = pass2.sig;
-        for (const h of fnSig.hosts) {
-          state.hosts.add(h);
-          if (state.pcSources.size > 0) {
-            addToSink(state, `host:${h}`, state.pcSources);
-          }
+      const candResults = (() => {
+        try {
+          return candidates.map((resolved) => {
+            const fn = resolved.fn;
+            const localFns = resolved.fns;
+            const pass1Positional = [initial.shape, elemShape, ...capShapes];
+            const pass1Shapes = new Map<string, ValueShape>(
+              fn.params.map((p, idx) => [
+                p.name,
+                pass1Positional[idx] ?? emptyShape,
+              ]),
+            );
+            const pass1 = analyzeFnWithShapes(
+              fn,
+              registry,
+              localFns,
+              analyzing,
+              pass1Shapes,
+              state.trackImplicitPc,
+            );
+            const accMerged = mergeShapes(initial.shape, pass1.returnShape);
+            const pass2Positional = [accMerged, elemShape, ...capShapes];
+            const pass2Shapes = new Map<string, ValueShape>(
+              fn.params.map((p, idx) => [
+                p.name,
+                pass2Positional[idx] ?? emptyShape,
+              ]),
+            );
+            const pass2 = analyzeFnWithShapes(
+              fn,
+              registry,
+              localFns,
+              analyzing,
+              pass2Shapes,
+              state.trackImplicitPc,
+            );
+            const fnSig = pass2.sig;
+            for (const h of fnSig.hosts) {
+              state.hosts.add(h);
+              if (state.pcSources.size > 0) {
+                addToSink(state, `host:${h}`, state.pcSources);
+              }
+            }
+            for (const e of fnSig.envReads) state.envReads.add(e);
+            for (const ef of fnSig.effects) state.effects.add(ef);
+            for (const [sink, sources] of fnSig.dataFlow) {
+              if (sink === "return") continue;
+              addToSink(state, sink, sources);
+            }
+            state.memoryBytes += fnSig.memoryBytes;
+            state.runtimeMs += fnSig.runtimeMs;
+            state.diskBytes += fnSig.diskBytes;
+            const fnComplexity = substituteComplexity(
+              fnSig.complexity,
+              fn.params,
+              paramSizes,
+            );
+            return {
+              returnShape: pass2.returnShape,
+              reduceComplexity: multiply(array.size, fnComplexity),
+            };
+          });
+        } finally {
+          state.pcSources = prePc;
         }
-        for (const e of fnSig.envReads) state.envReads.add(e);
-  for (const ef of fnSig.effects) state.effects.add(ef);
-        for (const [sink, sources] of fnSig.dataFlow) {
-          if (sink === "return") continue;
-          addToSink(state, sink, sources);
-        }
-        state.memoryBytes += fnSig.memoryBytes;
-        state.runtimeMs += fnSig.runtimeMs;
-        state.diskBytes += fnSig.diskBytes;
-        const fnComplexity = substituteComplexity(
-          fnSig.complexity,
-          fn.params,
-          paramSizes,
-        );
-        return {
-          returnShape: pass2.returnShape,
-          reduceComplexity: multiply(array.size, fnComplexity),
-        };
-      });
+      })();
 
-      const finalShape = candResults.reduce<ValueShape>(
+      const reducedShape = candResults.reduce<ValueShape>(
         (acc, r) => mergeShapes(acc, r.returnShape),
         initial.shape,
       );
+      const finalShape = state.trackImplicitPc
+        ? addExtraToShape(
+          reducedShape,
+          unionSources(fnTarget.sources, arrStructTaint),
+        )
+        : reducedShape;
       return {
         sources: collapseShape(finalShape),
         shape: finalShape,
         size: maxExpr(initial.size, array.size),
         complexity: add(
+          fnTarget.complexity,
           add(array.complexity, initial.complexity),
           ...capAnalyses.map((c) => c.complexity),
           ...candResults.map((r) => r.reduceComplexity),
@@ -1405,20 +1585,39 @@ const analyzeValue = (
       return emptyAnalysis;
     }
     case "dag_call": {
-      const candidates = resolveFnCandidates(value.fn, state, fns);
-      const candAnalyses = candidates.map((resolved) =>
-        analyzeUserCall(
-          resolved.fn.name,
-          value.args,
-          state,
-          registry,
-          resolved.fns,
-          analyzing,
-        )
+      const fnTarget = analyzeFnCandidates(
+        value.fn,
+        state,
+        registry,
+        fns,
+        analyzing,
       );
-      const mergedShape = candAnalyses
+      const prePc = state.pcSources;
+      if (state.trackImplicitPc && fnTarget.sources.size > 0) {
+        state.pcSources = unionSources(prePc, fnTarget.sources);
+      }
+      const candAnalyses = (() => {
+        try {
+          return fnTarget.candidates.map((resolved) =>
+            analyzeUserCall(
+              resolved.fn.name,
+              value.args,
+              state,
+              registry,
+              resolved.fns,
+              analyzing,
+            )
+          );
+        } finally {
+          state.pcSources = prePc;
+        }
+      })();
+      const rawMergedShape = candAnalyses
         .map((a) => a.shape)
         .reduce(mergeShapes, emptyShape);
+      const mergedShape = state.trackImplicitPc
+        ? addExtraToShape(rawMergedShape, fnTarget.sources)
+        : rawMergedShape;
       const mergedSize = candAnalyses.reduce<ComplexityExpr>(
         (acc, a) => maxExpr(acc, a.size),
         zero,
@@ -1427,7 +1626,10 @@ const analyzeValue = (
         sources: collapseShape(mergedShape),
         shape: mergedShape,
         size: mergedSize.terms.length === 0 ? one : mergedSize,
-        complexity: add(...candAnalyses.map((a) => a.complexity)),
+        complexity: add(
+          fnTarget.complexity,
+          ...candAnalyses.map((a) => a.complexity),
+        ),
       };
     }
   }
@@ -1516,9 +1718,16 @@ const opResultSize = (
   registry: ReadonlyMap<string, OpEntry>,
   fns: FnMap,
   analyzing?: Set<string>,
+  manifestHosts?: ReadonlySet<string>,
 ): ComplexityExpr => {
   switch (opName) {
     case "httpRequest": {
+      const resolvedHost = manifestHosts && manifestHosts.size > 0
+        ? [...manifestHosts][0]
+        : undefined;
+      if (resolvedHost) {
+        return variable(`host:${resolvedHost}`);
+      }
       const hostArg = args.find((a) => a.key === "host");
       if (hostArg?.value.kind === "string") {
         return variable(`host:${hostArg.value.value}`);
@@ -1756,6 +1965,7 @@ const analyzeCall = (
   if (!entry) throw new Error(`Unknown op: '${opName}'`);
 
   const staticParams: Record<string, unknown> = {};
+  const dynamicKeys = new Set<string>();
   for (const arg of args) {
     if (
       entry.staticFields.has(arg.key) ||
@@ -1771,11 +1981,21 @@ const analyzeCall = (
         );
       }
       staticParams[arg.key] = arg.value.value;
+    } else if (entry.resolveStaticParams && arg.key === "subdomain") {
+      if (
+        arg.value.kind === "string" ||
+        arg.value.kind === "number" ||
+        arg.value.kind === "boolean"
+      ) {
+        staticParams[arg.key] = arg.value.value;
+      } else {
+        dynamicKeys.add("subdomain");
+      }
     }
   }
 
   const resolvedStaticParams = entry.resolveStaticParams
-    ? entry.resolveStaticParams(staticParams)
+    ? entry.resolveStaticParams(staticParams, dynamicKeys)
     : staticParams;
 
   for (const field of entry.staticFields) {
@@ -1811,28 +2031,70 @@ const analyzeCall = (
     state.hosts.add(h);
     addToSink(state, `host:${h}`, inputSources);
   }
+  const manifestFlow = state.trackImplicitPc
+    ? manifest.dataFlow
+    : manifest.explicitDataFlow ?? manifest.dataFlow;
+  if (manifestFlow) {
+    for (const [sink, sources] of manifestFlow) {
+      if (sink === "return") continue;
+      addToSink(state, sink, sources);
+    }
+  }
+
+  const subManifestComplexity = manifest.complexity !== undefined
+    ? (() => {
+      const paramNames = manifest.complexityParams ?? [];
+      const paramSizes = paramNames.map(
+        (pName, idx) =>
+          argAnalysesByKey.get(pName)?.size ??
+            argAnalysesByKey.get(`__arg${idx}`)?.size ??
+            one,
+      );
+      return substituteComplexityByNames(
+        manifest.complexity,
+        paramNames,
+        paramSizes,
+      );
+    })()
+    : null;
 
   const callComplexity = add(
-    opComplexity(opName, args, state, registry, fns, analyzing),
+    subManifestComplexity ??
+      opComplexity(opName, args, state, registry, fns, analyzing),
     ...argAnalyses.map((a) => a.complexity),
   );
 
-  const resultSize = opResultSize(
-    opName,
-    args,
-    state,
-    registry,
-    fns,
-    analyzing,
-  );
+  const resultSize = subManifestComplexity !== null
+    ? (() => {
+      const hostSizes = manifest.tags.has("network")
+        ? [...manifest.hosts].map((h) => variable(`host:${h}`))
+        : [];
+      const combined = add(
+        subManifestComplexity,
+        ...argAnalyses.map((a) => a.size),
+        ...hostSizes,
+      );
+      return combined.terms.length > 0 ? combined : one;
+    })()
+    : opResultSize(
+      opName,
+      args,
+      state,
+      registry,
+      fns,
+      analyzing,
+      manifest.hosts,
+    );
 
   const emitted: ReadonlySet<string> = manifest.emits ?? new Set();
   for (const ef of emitted) state.effects.add(ef);
+  const extraReturnSources: ReadonlySet<string> = manifest.returnSources ??
+    new Set();
 
   if (manifest.emitsShape) {
     const shape = labelShapeToValueShape(
       manifest.emitsShape,
-      unionSources(inputSources, emitted),
+      unionSources(inputSources, emitted, extraReturnSources),
     );
     return {
       sources: collapseShape(shape),
@@ -1861,7 +2123,12 @@ const analyzeCall = (
       state.envReads.add("randomBytes");
       tagSources.add("env:randomBytes");
     }
-    const combined = unionSources(inputSources, tagSources, emitted);
+    const combined = unionSources(
+      inputSources,
+      tagSources,
+      emitted,
+      extraReturnSources,
+    );
     return {
       sources: combined,
       shape: leafShape(combined),
@@ -1908,13 +2175,23 @@ const analyzeCall = (
   if (opName === "indexBy") {
     const arrAnalysis = argAnalysesByKey.get("array");
     const keyAnalysis = argAnalysesByKey.get("key");
+    const keyArg = args.find((a) => a.key === "key");
     if (arrAnalysis) {
       const elemShape = elementShapeOf(arrAnalysis.shape);
+      const keyFieldSources = state.trackImplicitPc
+        ? (keyArg?.value.kind === "string"
+          ? collapseShape(projectDotShape(elemShape, keyArg.value.value))
+          : collapseShape(elemShape))
+        : new Set<string>();
       const mapShape: ValueShape = {
         kind: "object",
         fields: new Map(),
         fallback: elemShape,
-        extra: unionSources(keyAnalysis?.sources ?? new Set(), emitted),
+        extra: unionSources(
+          keyAnalysis?.sources ?? new Set(),
+          keyFieldSources,
+          emitted,
+        ),
       };
       return {
         sources: collapseShape(mapShape),
@@ -1970,19 +2247,10 @@ const analyzeCall = (
       aAnalysis?.shape.kind === "object" &&
       bAnalysis?.shape.kind === "object"
     ) {
-      const mergedInner: ValueShape = {
-        kind: "object",
-        fields: new Map([...aAnalysis.shape.fields, ...bAnalysis.shape.fields]),
-        fallback: mergeShapes(
-          aAnalysis.shape.fallback,
-          bAnalysis.shape.fallback,
-        ),
-        extra: unionSources(
-          aAnalysis.shape.extra,
-          bAnalysis.shape.extra,
-          emitted,
-        ),
-      };
+      const mergedInner = addExtraToShape(
+        mergeShapes(aAnalysis.shape, bAnalysis.shape),
+        emitted,
+      );
       const wrapperShape: ValueShape = {
         kind: "object",
         fields: new Map([["result", mergedInner]]),
@@ -1998,7 +2266,7 @@ const analyzeCall = (
     }
   }
 
-  const outSources = unionSources(inputSources, emitted);
+  const outSources = unionSources(inputSources, emitted, extraReturnSources);
   return {
     sources: outSources,
     shape: leafShape(outSources),
@@ -2342,10 +2610,23 @@ export const hostAllowed = (
   allowedHosts: ReadonlySet<string>,
 ): boolean => {
   const lowerHost = hostname.toLowerCase();
+  if (lowerHost.length === 0) return false;
   return [...allowedHosts].some((allowedHost) => {
     const normalized = allowedHost.toLowerCase();
-    return normalized.length > 0 &&
-      (lowerHost === normalized || lowerHost.endsWith(`.${normalized}`));
+    if (normalized.length === 0) return false;
+    if (normalized.startsWith("*.")) {
+      const suffix = normalized.slice(2);
+      if (
+        suffix.length === 0 || suffix.startsWith("*") || suffix.startsWith(".")
+      ) {
+        return false;
+      }
+      return lowerHost === normalized ||
+        (lowerHost.endsWith(`.${suffix}`) &&
+          lowerHost.length > suffix.length + 1);
+    }
+    if (normalized.includes("*")) return false;
+    return lowerHost === normalized;
   });
 };
 

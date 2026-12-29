@@ -8,6 +8,25 @@ const HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*(:\d+)?$/i;
 const SUBDOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 
+export type SubdomainMode =
+  | "none"
+  | "wildcard"
+  | { readonly fixed: string };
+
+export type HttpRequestOptions = {
+  readonly subdomainMode?: SubdomainMode;
+};
+
+export const validateSubdomain = (subdomain: string): void => {
+  if (
+    typeof subdomain !== "string" ||
+    subdomain.length === 0 ||
+    !SUBDOMAIN_RE.test(subdomain)
+  ) {
+    throw new Error(`Invalid subdomain '${String(subdomain)}'`);
+  }
+};
+
 export const validateDeclaredHost = (declaredHost: string): void => {
   if (
     typeof declaredHost !== "string" ||
@@ -125,13 +144,57 @@ const withDefaultUserAgent = (
     : { "User-Agent": defaultUserAgent, ...(headers ?? {}) };
 };
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_HTTP_REDIRECTS = 5;
+
+const resolveHostHeaders = (
+  hostHeaders: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+  declaredHost: string,
+  subdomain: string | undefined,
+  targetUrl: string,
+): Readonly<Record<string, string>> | undefined => {
+  if (subdomain || !targetUrl.startsWith("https://") || !hostHeaders) {
+    return undefined;
+  }
+  const lower = declaredHost.toLowerCase();
+  if (Object.hasOwn(hostHeaders, lower)) return hostHeaders[lower];
+  if (Object.hasOwn(hostHeaders, declaredHost)) return hostHeaders[declaredHost];
+  return undefined;
+};
+
+const mergeRequestHeaders = (
+  userHeaders: Record<string, string> | undefined,
+  injected: Readonly<Record<string, string>> | undefined,
+): Record<string, string> => {
+  const base = withDefaultUserAgent(userHeaders);
+  if (!injected) return base;
+  const injectedLower = new Set(
+    Object.keys(injected).map((k) => k.toLowerCase()),
+  );
+  const filtered: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (!injectedLower.has(k.toLowerCase())) filtered[k] = v;
+  }
+  return { ...filtered, ...injected };
+};
+
 export const defaultHttpTimeoutMs = 60_000;
 
 const isTimeoutOrAbortError = (e: unknown): boolean =>
   e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError");
 
-export const httpRequest = (declaredHost: string) => {
+export const httpRequest = (
+  declaredHost: string,
+  options?: HttpRequestOptions,
+) => {
   validateDeclaredHost(declaredHost);
+  const subdomainMode: SubdomainMode = options?.subdomainMode ?? "none";
+  const manifestHost = (() => {
+    if (subdomainMode === "none") return declaredHost;
+    if (subdomainMode === "wildcard") return `*.${declaredHost}`;
+    validateSubdomain(subdomainMode.fixed);
+    return `${subdomainMode.fixed}.${declaredHost}`;
+  })();
   return op({
     input: z.object({
       path: z.string().optional(),
@@ -151,10 +214,29 @@ export const httpRequest = (declaredHost: string) => {
     }),
     tags: ["network"],
     resources: { memoryBytes: 1_000_000, runtimeMs: 10_000, diskBytes: 0 },
-    hosts: [declaredHost],
+    hosts: [manifestHost],
     run: async (
       { path, url: rawUrl, method, headers, body, timeout, subdomain },
     ) => {
+      if (subdomainMode === "none") {
+        if (subdomain !== undefined) {
+          throw new Error(
+            `Subdomain '${subdomain}' is not allowed for exact host '${declaredHost}'`,
+          );
+        }
+      } else if (subdomainMode === "wildcard") {
+        if (typeof subdomain !== "string" || subdomain.length === 0) {
+          throw new Error(
+            `Wildcard host '*.${declaredHost}' requires a non-empty subdomain`,
+          );
+        }
+      } else {
+        if (subdomain !== subdomainMode.fixed) {
+          throw new Error(
+            `Subdomain '${String(subdomain ?? "")}' does not match fixed subdomain '${subdomainMode.fixed}'`,
+          );
+        }
+      }
       const ms = timeout ?? defaultHttpTimeoutMs;
       const targetUrl = buildAndValidateHttpUrl({
         declaredHost,
@@ -171,22 +253,66 @@ export const httpRequest = (declaredHost: string) => {
         : undefined;
       try {
         const ctx = getContext();
-        const injected = !subdomain
-          ? (ctx.hostHeaders?.[declaredHost.toLowerCase()] ??
-            ctx.hostHeaders?.[declaredHost])
+        const injected = subdomainMode === "none"
+          ? resolveHostHeaders(
+            ctx.hostHeaders,
+            declaredHost,
+            subdomain,
+            targetUrl,
+          )
           : undefined;
-        const mergedHeaders = injected
-          ? { ...withDefaultUserAgent(headers), ...injected }
-          : withDefaultUserAgent(headers);
-        const response = await ctx.fetch(targetUrl, {
-          method: method ?? "GET",
-          headers: mergedHeaders,
-          body: bodyString,
-          signal: AbortSignal.timeout(ms),
-        });
-        const responseBody = await response.text();
+        const mergedHeaders = mergeRequestHeaders(headers, injected);
+        const signal = AbortSignal.timeout(ms);
+        let currentUrl = targetUrl;
+        let currentMethod = method ?? "GET";
+        let currentBody = bodyString;
+        let response: Response | undefined;
+        for (let hops = 0; hops <= MAX_HTTP_REDIRECTS; hops++) {
+          response = await ctx.fetch(currentUrl, {
+            method: currentMethod,
+            headers: mergedHeaders,
+            body: currentBody,
+            redirect: "manual",
+            signal,
+          });
+          if (!REDIRECT_STATUSES.has(response.status)) break;
+          const location = response.headers.get("location");
+          if (!location) break;
+          await response.body?.cancel();
+          if (hops === MAX_HTTP_REDIRECTS) {
+            return {
+              status: 0,
+              body: "",
+              ok: false,
+              error: `Too many HTTP redirects (max ${MAX_HTTP_REDIRECTS})`,
+            };
+          }
+          const nextUrl = new URL(location, currentUrl).href;
+          if (
+            currentUrl.startsWith("https://") &&
+            !nextUrl.startsWith("https://")
+          ) {
+            return {
+              status: 0,
+              body: "",
+              ok: false,
+              error: `Blocked HTTP redirect downgrade from HTTPS to '${nextUrl}'`,
+            };
+          }
+          buildAndValidateHttpUrl({ declaredHost, subdomain, rawUrl: nextUrl });
+          currentUrl = nextUrl;
+          if (
+            response.status === 303 ||
+            ((response.status === 301 || response.status === 302) &&
+              currentMethod === "POST")
+          ) {
+            currentMethod = "GET";
+            currentBody = undefined;
+          }
+        }
+        const responseBody = await response!.text();
         return {
-          status: response.status,
+          status: response!.status,
           body: responseBody,
           ok: true,
           error: "",

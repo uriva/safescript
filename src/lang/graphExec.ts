@@ -478,29 +478,48 @@ const evalOp = async (
   const entry = registry.get(node.label);
   if (!entry) throw new Error(`Unknown op: '${node.label}'`);
   const staticParams: Record<string, unknown> = {};
+  const dynamicKeys = new Set<string>();
   const dynamicParams: Record<string, unknown> = {};
   for (const a of node.staticArgs) {
     if (
       entry.staticFields.has(a.key) ||
-      (entry.resolveStaticParams && a.key === "url")
+      (entry.resolveStaticParams && (a.key === "url" || a.key === "subdomain"))
     ) {
       defineSafeProp(staticParams, a.key, a.value);
     }
     defineSafeProp(dynamicParams, a.key, a.value);
   }
   for (const a of node.args) {
+    if (entry.staticFields.has(a.key)) {
+      throw new Error(
+        `Static field '${a.key}' on op '${node.label}' must be a literal`,
+      );
+    }
+    if (entry.resolveStaticParams && a.key === "subdomain") {
+      dynamicKeys.add("subdomain");
+    }
     const val = await evalNode(a.value, dag, cache, env, registry, exec);
     defineSafeProp(dynamicParams, a.key, val);
   }
   const resolvedStaticParams = entry.resolveStaticParams
-    ? entry.resolveStaticParams(staticParams)
+    ? entry.resolveStaticParams(staticParams, dynamicKeys)
     : staticParams;
   for (const f of entry.staticFields) {
     const sv = resolvedStaticParams[f];
-    const dv = dynamicParams[f];
-    if ((sv === undefined || sv === "") && (dv === undefined || dv === "")) {
+    if (sv === undefined || sv === "") {
       throw new Error(`Op '${node.label}' missing static field '${f}'`);
     }
+  }
+  if (entry.runWithExec) {
+    const execCtx = {
+      ctx: exec.ctx,
+      steps: exec.steps,
+      depth: exec.depth,
+      maxSteps: exec.maxSteps,
+    };
+    return exec.ctx
+      ? runWithContext(exec.ctx, () => entry.runWithExec!(dynamicParams, execCtx))
+      : entry.runWithExec(dynamicParams, execCtx);
   }
   const dagOp = entry.create(resolvedStaticParams);
   return exec.ctx

@@ -17,6 +17,8 @@ import { validateProgramSemantics } from "./parser.ts";
 
 export type InterpretOptions = {
   readonly maxSteps?: number;
+  readonly steps?: { count: number };
+  readonly depth?: number;
 };
 
 export const interpret = (
@@ -61,6 +63,8 @@ export const interpret = (
     executeDag(entryDag, args, registry, {
       ctx,
       composeLookup: lookup,
+      steps: resolvedOptions?.steps,
+      depth: resolvedOptions?.depth,
       maxSteps: resolvedOptions?.maxSteps,
     }));
 };

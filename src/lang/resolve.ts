@@ -48,6 +48,7 @@ const extractDataFlowMap = (
 type PermsAssertion = {
   readonly hosts: ReadonlySet<string>;
   readonly envReads: ReadonlySet<string>;
+  readonly effects: ReadonlySet<string>;
   readonly dataFlow: ReadonlyMap<string, ReadonlySet<string>> | null;
 };
 
@@ -58,10 +59,12 @@ const extractPerms = (perms: Value): PermsAssertion => {
   const result: {
     hosts: ReadonlySet<string>;
     envReads: ReadonlySet<string>;
+    effects: ReadonlySet<string>;
     dataFlow: ReadonlyMap<string, ReadonlySet<string>> | null;
   } = {
     hosts: new Set(),
     envReads: new Set(),
+    effects: new Set(),
     dataFlow: null,
   };
   for (const field of perms.fields) {
@@ -71,6 +74,9 @@ const extractPerms = (perms: Value): PermsAssertion => {
         break;
       case "envReads":
         result.envReads = new Set(extractStringArray(field.value));
+        break;
+      case "effects":
+        result.effects = new Set(extractStringArray(field.value));
         break;
       case "dataFlow":
         result.dataFlow = extractDataFlowMap(field.value);
@@ -130,6 +136,13 @@ const assertPerms = (
       }`,
     );
   }
+  if (!setsEqual(sig.effects, perms.effects)) {
+    mismatches.push(
+      `effects: declared ${formatSet(perms.effects)}, actual ${
+        formatSet(sig.effects)
+      }`,
+    );
+  }
   if (
     perms.dataFlow !== null && !dataFlowMapsEqual(sig.dataFlow, perms.dataFlow)
   ) {
@@ -148,6 +161,20 @@ const assertPerms = (
   }
 };
 
+const filterNonParamSinkFlows = (
+  flow: ReadonlyMap<string, ReadonlySet<string>>,
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  const out = new Map<string, ReadonlySet<string>>();
+  for (const [sink, sources] of flow) {
+    if (sink === "return") continue;
+    const nonParam = new Set(
+      [...sources].filter((s) => !s.startsWith("param:")),
+    );
+    if (nonParam.size > 0) out.set(sink, nonParam);
+  }
+  return out;
+};
+
 // Build a manifest from a Signature (for synthetic OpEntry).
 const manifestFromSignature = (sig: Signature): Manifest => {
   const tags = new Set<import("../types.ts").OpTag>();
@@ -155,14 +182,19 @@ const manifestFromSignature = (sig: Signature): Manifest => {
   if (sig.envReads.has("timestamp")) tags.add("time");
   if (sig.envReads.has("randomBytes")) tags.add("random");
   if (tags.size === 0) tags.add("pure");
-  const emits = new Set<string>([
-    ...[...sig.sources].filter((s) => !s.startsWith("param:")),
-    ...sig.effects,
-  ]);
+  const emits = new Set<string>(sig.effects);
+  const returnSources = new Set<string>(
+    [...sig.sources].filter((s) => !s.startsWith("param:")),
+  );
   return {
     tags,
     hosts: sig.hosts,
     emits,
+    ...(returnSources.size > 0 ? { returnSources } : {}),
+    dataFlow: filterNonParamSinkFlows(sig.dataFlow),
+    explicitDataFlow: filterNonParamSinkFlows(sig.explicitDataFlow),
+    complexity: sig.complexity,
+    complexityParams: sig.params.map((p) => p.name),
     memoryBytes: sig.memoryBytes,
     runtimeMs: sig.runtimeMs,
     diskBytes: sig.diskBytes,
@@ -186,6 +218,19 @@ const syntheticOp = (
     run: (inputs: Record<string, unknown>) =>
       interpret(depProgram, fnName, inputs, getContext(), depRegistry),
   }),
+  runWithExec: (inputs, exec) =>
+    interpret(
+      depProgram,
+      fnName,
+      inputs,
+      exec.ctx ?? getContext(),
+      depRegistry,
+      {
+        steps: exec.steps,
+        depth: exec.depth + 1,
+        maxSteps: exec.maxSteps,
+      },
+    ),
 });
 
 // Resolve all imports for a program, returning an extended registry.

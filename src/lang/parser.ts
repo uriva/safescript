@@ -101,7 +101,10 @@ export const validateUserIdentifier = (
   ) {
     return;
   }
-  if (name.startsWith("_") && !(name === "_" && role === "parameter")) {
+  if (name === "_" && role === "parameter") {
+    return;
+  }
+  if (name.startsWith("_")) {
     throw new Error(
       `Invalid ${role} '${name}'${at}: identifiers starting with '_' are reserved`,
     );
@@ -111,10 +114,31 @@ export const validateUserIdentifier = (
       `Invalid ${role} '${name}'${at}: identifiers containing '$' are only permitted as object keys or property names`,
     );
   }
+  if (!/^[a-zA-Z][a-zA-Z0-9_]*$/.test(name)) {
+    throw new Error(
+      `Invalid ${role} '${name}'${at}: must be a valid identifier`,
+    );
+  }
   if (RESERVED_IDENTIFIERS.has(name)) {
     throw new Error(
       `Invalid ${role} '${name}'${at}: '${name}' is a reserved identifier`,
     );
+  }
+};
+
+const FORBIDDEN_OP_NAMES: ReadonlySet<string> = new Set([
+  "__proto__",
+  "prototype",
+  "constructor",
+]);
+
+const validateOpName = (opName: string): void => {
+  if (
+    FORBIDDEN_OP_NAMES.has(opName) ||
+    opName.startsWith("_") ||
+    !/^[a-zA-Z][a-zA-Z0-9_]*$/.test(opName)
+  ) {
+    throw new Error(`Invalid op name '${opName}'`);
   }
 };
 
@@ -4273,6 +4297,7 @@ export const validateFnSemantics = (
         return;
       case "call":
         if (v.op === "doc") return;
+        validateOpName(v.op);
         for (const a of v.args) {
           if (a.key.startsWith("__arg")) {
             throw new Error(
@@ -4283,6 +4308,7 @@ export const validateFnSemantics = (
         }
         return;
       case "user_call":
+        validateUserIdentifier(v.fn, "function", undefined, true);
         for (const a of v.args) {
           if (a.key.startsWith("__arg")) {
             throw new Error(
@@ -4296,13 +4322,19 @@ export const validateFnSemantics = (
       case "filter":
         checkValue(v.fn, inScope);
         checkValue(v.array, inScope);
-        v.captures?.forEach((c) => checkValue(c.value, inScope));
+        v.captures?.forEach((c) => {
+          validateUserIdentifier(c.key, "variable", undefined, true);
+          checkValue(c.value, inScope);
+        });
         return;
       case "reduce":
         checkValue(v.fn, inScope);
         checkValue(v.initial, inScope);
         checkValue(v.array, inScope);
-        v.captures?.forEach((c) => checkValue(c.value, inScope));
+        v.captures?.forEach((c) => {
+          validateUserIdentifier(c.key, "variable", undefined, true);
+          checkValue(c.value, inScope);
+        });
         return;
       case "override":
         return;
@@ -4340,10 +4372,26 @@ export const validateFnSemantics = (
           break;
         case "void_call":
           if (stmt.call.op === "doc") break;
-          stmt.call.args.forEach((a) => checkValue(a.value, inScope));
+          validateOpName(stmt.call.op);
+          for (const a of stmt.call.args) {
+            if (a.key.startsWith("__arg")) {
+              throw new Error(
+                `Reserved key '${a.key}' is not permitted in call arguments`,
+              );
+            }
+            checkValue(a.value, inScope);
+          }
           break;
         case "user_void_call":
-          stmt.args.forEach((a) => checkValue(a.value, inScope));
+          validateUserIdentifier(stmt.fn, "function", undefined, true);
+          for (const a of stmt.args) {
+            if (a.key.startsWith("__arg")) {
+              throw new Error(
+                `Reserved key '${a.key}' is not permitted in call arguments`,
+              );
+            }
+            checkValue(a.value, inScope);
+          }
           break;
         case "if_else": {
           checkValue(stmt.condition, inScope);

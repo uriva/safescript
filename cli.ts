@@ -1,4 +1,7 @@
 import process from "node:process";
+import nodePath from "node:path";
+import { realpath } from "node:fs/promises";
+import { lookup as dnsLookup } from "node:dns/promises";
 import denoConfig from "./deno.json" with { type: "json" };
 import {
   builtinRegistry,
@@ -34,6 +37,10 @@ Commands:
   transpile-py <file.ss> [function]                      Transpile to Python
   test [--no-cache] [--cache-file <path>] [file.ss]      Run zero-input functions as tests
   skill <file.ss>                                        Generate SKILL.md from doc() annotations
+
+Options (for run, check, signature, transpile-ts, transpile-py, test):
+  --allow-outside-cwd   Allow local imports outside the current workspace directory
+  --offline             Reject remote http(s) imports without making network requests
 
 Examples:
   safescript run script.ss
@@ -170,8 +177,7 @@ const isDeterministicTest = (
 
 const absolutizePath = (path: string): string => {
   if (path.startsWith("file://")) return new URL(path).pathname;
-  if (path.startsWith("/")) return path;
-  return `${Deno.cwd()}/${path}`;
+  return nodePath.resolve(Deno.cwd(), path);
 };
 
 const relativePath = (path: string): string => {
@@ -181,40 +187,403 @@ const relativePath = (path: string): string => {
   return path;
 };
 
-const isRemoteUrl = (spec: string): boolean =>
-  spec.startsWith("http://") || spec.startsWith("https://");
+const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const REMOTE_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REMOTE_REDIRECTS = 5;
+const REMOTE_FETCH_TIMEOUT_MS = 15_000;
+const MAX_REMOTE_SOURCE_BYTES = 10 * 1024 * 1024;
 
-const resolveSourceLocation = (importerPath: string, spec: string): string =>
-  isRemoteUrl(spec)
-    ? spec
-    : spec.startsWith("/")
-    ? spec
-    : new URL(spec, `file://${importerPath}`).pathname;
+export type CliLoadOptions = {
+  readonly allowOutsideCwd?: boolean;
+  readonly offline?: boolean;
+};
+
+const isRemoteUrl = (spec: string): boolean =>
+  /^https?:\/\//i.test(spec);
+
+const isPathWithin = (candidate: string, root: string): boolean => {
+  const rel = nodePath.relative(root, candidate);
+  return rel === "" || (!rel.startsWith("..") && !nodePath.isAbsolute(rel));
+};
+
+const resolveRealOrNormalized = async (p: string): Promise<string> => {
+  const abs = nodePath.resolve(p);
+  try {
+    return await realpath(abs);
+  } catch {
+    return abs;
+  }
+};
+
+export const resolveConfinedLocalPath = async (
+  importerPath: string,
+  spec: string,
+  workspaceRoot: string,
+  allowOutsideCwd = false,
+): Promise<string> => {
+  if (URI_SCHEME_RE.test(spec)) {
+    throw new Error(
+      `Unsupported import URL scheme in '${spec}' (only local paths or public http(s) URLs are allowed)`,
+    );
+  }
+  const importerReal = await resolveRealOrNormalized(importerPath);
+  const resolved = nodePath.isAbsolute(spec)
+    ? nodePath.resolve(spec)
+    : nodePath.resolve(nodePath.dirname(importerReal), spec);
+  if (allowOutsideCwd) return resolved;
+
+  const normRoot = nodePath.resolve(workspaceRoot);
+  const realRoot = await resolveRealOrNormalized(workspaceRoot);
+  if (!isPathWithin(resolved, realRoot) && !isPathWithin(resolved, normRoot)) {
+    throw new Error(
+      `Local import '${spec}' resolves outside workspace root '${realRoot}' (pass --allow-outside-cwd to allow)`,
+    );
+  }
+
+  let realTarget: string;
+  try {
+    realTarget = await realpath(resolved);
+  } catch (e) {
+    throw new Error(
+      `Cannot resolve local import '${spec}': ${(e as Error).message}`,
+    );
+  }
+  if (!isPathWithin(realTarget, realRoot)) {
+    throw new Error(
+      `Local import '${spec}' resolves via symlink outside workspace root '${realRoot}' (pass --allow-outside-cwd to allow)`,
+    );
+  }
+  return realTarget;
+};
+
+const parseIpv4 = (
+  ip: string,
+): readonly [number, number, number, number] | null => {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const n = Number(p);
+    if (n < 0 || n > 255) return null;
+    nums.push(n);
+  }
+  return [nums[0], nums[1], nums[2], nums[3]];
+};
+
+const isPrivateOrReservedIpv4Tuple = (
+  [a, b, c]: readonly [number, number, number, number],
+): boolean =>
+  a === 0 ||
+  a === 10 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  a === 127 ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 0 && c === 0) ||
+  (a === 192 && b === 0 && c === 2) ||
+  (a === 192 && b === 168) ||
+  (a === 198 && (b === 18 || b === 19)) ||
+  (a === 198 && b === 51 && c === 100) ||
+  (a === 203 && b === 0 && c === 113) ||
+  a >= 224;
+
+const parseIpv6 = (raw: string): readonly number[] | null => {
+  let ip = raw.toLowerCase();
+  if (ip.startsWith("[") && ip.endsWith("]")) ip = ip.slice(1, -1);
+  if (!ip.includes(":") || ip.includes("%")) return null;
+
+  const lastColon = ip.lastIndexOf(":");
+  const tail = ip.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const v4 = parseIpv4(tail);
+    if (!v4) return null;
+    const hi = ((v4[0] << 8) | v4[1]).toString(16);
+    const lo = ((v4[2] << 8) | v4[3]).toString(16);
+    ip = `${ip.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const halves = ip.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] === "" ? [] : halves[0].split(":");
+  const right = halves.length === 2 && halves[1] !== ""
+    ? halves[1].split(":")
+    : [];
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (
+    (halves.length === 1 && left.length !== 8) ||
+    (halves.length === 2 && missing < 1)
+  ) {
+    return null;
+  }
+  const groups = [...left, ...Array<string>(missing).fill("0"), ...right];
+  if (groups.length !== 8) return null;
+  const out: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    out.push(parseInt(g, 16));
+  }
+  return out;
+};
+
+export const isPrivateOrReservedIp = (rawIp: string): boolean => {
+  const stripped = rawIp.trim().replace(/^\[|\]$/g, "");
+  if (stripped.length === 0 || stripped.includes("%")) return true;
+  const v4 = parseIpv4(stripped);
+  if (v4) return isPrivateOrReservedIpv4Tuple(v4);
+  const v6 = parseIpv6(stripped);
+  if (!v6) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = v6;
+  const zeroPrefix6 = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 &&
+    g4 === 0 && g5 === 0;
+  if (zeroPrefix6 && g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+  if (
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 &&
+    (g5 === 0xffff || g5 === 0)
+  ) {
+    return isPrivateOrReservedIpv4Tuple([
+      (g6 >> 8) & 0xff,
+      g6 & 0xff,
+      (g7 >> 8) & 0xff,
+      g7 & 0xff,
+    ]);
+  }
+  if (
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0
+  ) {
+    return isPrivateOrReservedIpv4Tuple([
+      (g6 >> 8) & 0xff,
+      g6 & 0xff,
+      (g7 >> 8) & 0xff,
+      g7 & 0xff,
+    ]);
+  }
+  if (g0 === 0x0064 && g1 === 0xff9b) return true;
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  if (
+    g0 === 0x2001 &&
+    (g1 === 0x0000 || (g1 === 0x0002 && g2 === 0x0000) || g1 === 0x0db8)
+  ) {
+    return true;
+  }
+  if (g0 === 0x2002) {
+    return isPrivateOrReservedIpv4Tuple([
+      (g1 >> 8) & 0xff,
+      g1 & 0xff,
+      (g2 >> 8) & 0xff,
+      g2 & 0xff,
+    ]);
+  }
+  if (
+    (g0 & 0xfe00) === 0xfc00 ||
+    (g0 & 0xffc0) === 0xfe80 ||
+    (g0 & 0xffc0) === 0xfec0 ||
+    (g0 & 0xff00) === 0xff00
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const isBlockedRemoteHostname = (host: string): boolean =>
+  host.length === 0 ||
+  host === "localhost" ||
+  host.endsWith(".localhost") ||
+  host === "localhost.localdomain" ||
+  host.endsWith(".local") ||
+  host === "metadata" ||
+  host === "metadata.goog" ||
+  host.endsWith(".internal") ||
+  host === "ip6-localhost" ||
+  host === "ip6-loopback";
+
+const defaultResolveIps = async (hostname: string): Promise<readonly string[]> => {
+  try {
+    const records = await dnsLookup(hostname, { all: true });
+    if (records.length > 0) return records.map((r) => r.address);
+  } catch {
+    // Fallback to Deno.resolveDns below if node:dns fails
+  }
+  const results: string[] = [];
+  for (const recordType of ["A", "AAAA"] as const) {
+    try {
+      const ips = await Deno.resolveDns(hostname, recordType);
+      results.push(...ips);
+    } catch {
+      // Ignore individual record-type failures
+    }
+  }
+  return results;
+};
+
+export const validateRemoteImportUrl = async (
+  rawUrl: string,
+  resolveIps: (hostname: string) => Promise<readonly string[]> =
+    defaultResolveIps,
+): Promise<URL> => {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid remote import URL '${rawUrl}'`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(
+      `Unsupported remote import URL protocol '${parsed.protocol}' (only http: and https: are allowed)`,
+    );
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      `Remote import URL '${rawUrl}' must not include embedded credentials`,
+    );
+  }
+  const host = parsed.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (isBlockedRemoteHostname(host)) {
+    throw new Error(
+      `Blocked remote import from disallowed host '${host}'`,
+    );
+  }
+  if (parseIpv4(host) !== null || host.includes(":")) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error(
+        `Blocked remote import from private or reserved IP '${host}'`,
+      );
+    }
+    return parsed;
+  }
+  const resolvedIps = await resolveIps(host);
+  if (resolvedIps.length === 0) {
+    throw new Error(`Failed to resolve remote import host '${host}'`);
+  }
+  for (const ip of resolvedIps) {
+    if (isPrivateOrReservedIp(ip)) {
+      throw new Error(
+        `Blocked remote import host '${host}' resolving to private or reserved IP '${ip}'`,
+      );
+    }
+  }
+  return parsed;
+};
+
+export const fetchSafeRemoteSource = async (
+  rawUrl: string,
+  deps?: {
+    readonly fetch?: typeof globalThis.fetch;
+    readonly resolveIps?: (hostname: string) => Promise<readonly string[]>;
+  },
+): Promise<string> => {
+  const fetchImpl = deps?.fetch ?? globalThis.fetch;
+  const resolveIps = deps?.resolveIps ?? defaultResolveIps;
+  let currentUrl = (await validateRemoteImportUrl(rawUrl, resolveIps)).href;
+  const signal = AbortSignal.timeout(REMOTE_FETCH_TIMEOUT_MS);
+
+  for (let hops = 0; hops <= MAX_REMOTE_REDIRECTS; hops++) {
+    const res = await fetchImpl(currentUrl, { redirect: "manual", signal });
+    if (REMOTE_REDIRECT_STATUSES.has(res.status)) {
+      const location = res.headers.get("location");
+      await res.body?.cancel();
+      if (!location) {
+        throw new Error(
+          `Failed to fetch '${rawUrl}': HTTP ${res.status} without Location header`,
+        );
+      }
+      if (hops === MAX_REMOTE_REDIRECTS) {
+        throw new Error(
+          `Too many redirects fetching '${rawUrl}' (max ${MAX_REMOTE_REDIRECTS})`,
+        );
+      }
+      const nextUrl = new URL(location, currentUrl).href;
+      if (
+        currentUrl.startsWith("https://") && !nextUrl.startsWith("https://")
+      ) {
+        throw new Error(
+          `Blocked redirect downgrade from HTTPS to '${nextUrl}'`,
+        );
+      }
+      currentUrl = (await validateRemoteImportUrl(nextUrl, resolveIps)).href;
+      continue;
+    }
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`Failed to fetch '${rawUrl}': HTTP ${res.status}`);
+    }
+    const contentLength = res.headers.get("content-length");
+    if (contentLength !== null && Number(contentLength) > MAX_REMOTE_SOURCE_BYTES) {
+      await res.body?.cancel();
+      throw new Error(
+        `Remote import '${rawUrl}' exceeds maximum size (${MAX_REMOTE_SOURCE_BYTES} bytes)`,
+      );
+    }
+    const text = await res.text();
+    if (new TextEncoder().encode(text).byteLength > MAX_REMOTE_SOURCE_BYTES) {
+      throw new Error(
+        `Remote import '${rawUrl}' exceeds maximum size (${MAX_REMOTE_SOURCE_BYTES} bytes)`,
+      );
+    }
+    return text;
+  }
+  throw new Error(
+    `Too many redirects fetching '${rawUrl}' (max ${MAX_REMOTE_REDIRECTS})`,
+  );
+};
 
 const loadCliProgram = async (
   sourcePath: string,
+  options: CliLoadOptions = {},
 ): Promise<{
   readonly ownFunctions: readonly FnDef[];
   readonly program: Program;
   readonly registry: ReadonlyMap<string, OpEntry>;
 }> => {
+  const allowOutsideCwd = options.allowOutsideCwd ?? false;
+  const offline = options.offline ?? false;
+  const entryAbs = nodePath.resolve(sourcePath);
+  const entryReal = await resolveRealOrNormalized(entryAbs);
+  const cwdReal = await resolveRealOrNormalized(Deno.cwd());
+  const workspaceRoot =
+    isPathWithin(entryReal, cwdReal) || isPathWithin(entryAbs, cwdReal)
+      ? cwdReal
+      : nodePath.dirname(entryReal);
+
   const { ownFunctions, program } = await bundleProgram(
-    sourcePath,
+    entryReal,
     async (spec, fromPath) => {
-      const path = fromPath ? resolveSourceLocation(fromPath, spec) : spec;
+      if (!fromPath) {
+        return { path: entryReal, source: await readFile(entryReal) };
+      }
+      const path = await resolveConfinedLocalPath(
+        fromPath,
+        spec,
+        workspaceRoot,
+        allowOutsideCwd,
+      );
       return { path, source: await readFile(path) };
     },
     builtinUnaryFields,
   );
   const fetchSource = async (spec: string): Promise<string> => {
-    const loc = resolveSourceLocation(sourcePath, spec);
-    if (isRemoteUrl(loc)) {
-      const res = await fetch(loc);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch '${spec}': HTTP ${res.status}`);
+    if (isRemoteUrl(spec)) {
+      if (offline) {
+        throw new Error(
+          `Remote import '${spec}' is blocked in --offline mode`,
+        );
       }
-      return await res.text();
+      return await fetchSafeRemoteSource(spec);
     }
+    if (URI_SCHEME_RE.test(spec)) {
+      throw new Error(
+        `Unsupported import URL scheme in '${spec}' (only local paths or public http(s) URLs are allowed)`,
+      );
+    }
+    const loc = await resolveConfinedLocalPath(
+      entryReal,
+      spec,
+      workspaceRoot,
+      allowOutsideCwd,
+    );
     return await readFile(loc);
   };
   const registry = await resolveImports(program, fetchSource, builtinRegistry);
@@ -249,11 +618,21 @@ const parseRunCliArgs = (
     readonly filePath: string;
     readonly functionName: string;
     readonly fnArgs: Record<string, unknown>;
-  } = { filePath: "", functionName: "", fnArgs: {} },
+    readonly allowOutsideCwd: boolean;
+    readonly offline: boolean;
+  } = {
+    filePath: "",
+    functionName: "",
+    fnArgs: {},
+    allowOutsideCwd: false,
+    offline: false,
+  },
 ): {
   readonly filePath: string;
   readonly functionName: string;
   readonly fnArgs: Record<string, unknown>;
+  readonly allowOutsideCwd: boolean;
+  readonly offline: boolean;
 } => {
   if (idx >= args.length) return acc;
   const arg = args[idx];
@@ -267,6 +646,16 @@ const parseRunCliArgs = (
       fnArgs: resolveArgs(args[idx + 1]),
     });
   }
+  if (arg === "--allow-outside-cwd") {
+    return parseRunCliArgs(args, idx + 1, { ...acc, allowOutsideCwd: true });
+  }
+  if (arg === "--offline") {
+    return parseRunCliArgs(args, idx + 1, { ...acc, offline: true });
+  }
+  if (arg.startsWith("-")) {
+    console.error(`Error: Unknown option for run: ${arg}`);
+    process.exit(1);
+  }
   if (!acc.filePath) {
     return parseRunCliArgs(args, idx + 1, { ...acc, filePath: arg });
   }
@@ -275,6 +664,39 @@ const parseRunCliArgs = (
   }
   console.error(`Error: Unexpected argument: ${arg}`);
   process.exit(1);
+};
+
+const extractLoadFlags = (
+  args: readonly string[],
+  allowedFlags: ReadonlySet<string> = new Set(),
+): {
+  readonly positional: readonly string[];
+  readonly flags: ReadonlySet<string>;
+  readonly loadOptions: CliLoadOptions;
+} => {
+  const positional: string[] = [];
+  const flags = new Set<string>();
+  let allowOutsideCwd = false;
+  let offline = false;
+  for (const arg of args) {
+    if (arg === "--allow-outside-cwd") {
+      allowOutsideCwd = true;
+    } else if (arg === "--offline") {
+      offline = true;
+    } else if (allowedFlags.has(arg)) {
+      flags.add(arg);
+    } else if (arg.startsWith("-")) {
+      console.error(`Error: Unknown option: ${arg}`);
+      process.exit(1);
+    } else {
+      positional.push(arg);
+    }
+  }
+  return {
+    positional,
+    flags,
+    loadOptions: { allowOutsideCwd, offline },
+  };
 };
 
 const defaultEntryFnName = (
@@ -293,7 +715,10 @@ const handleRun = async (args: string[]) => {
   }
 
   const sourcePath = absolutizePath(parsed.filePath);
-  const { ownFunctions, program, registry } = await loadCliProgram(sourcePath);
+  const { ownFunctions, program, registry } = await loadCliProgram(sourcePath, {
+    allowOutsideCwd: parsed.allowOutsideCwd,
+    offline: parsed.offline,
+  });
   const functionName = parsed.functionName || defaultEntryFnName(ownFunctions);
   if (!functionName) {
     console.error("Error: No functions found in the program");
@@ -317,15 +742,19 @@ const handleRun = async (args: string[]) => {
 };
 
 const handleSignature = async (args: string[]) => {
-  const filePath = args[0];
+  const { positional, loadOptions } = extractLoadFlags(args);
+  const filePath = positional[0];
   if (!filePath) {
     console.error("Error: No .ss file specified");
     process.exit(1);
   }
 
   const sourcePath = absolutizePath(filePath);
-  const { ownFunctions, program, registry } = await loadCliProgram(sourcePath);
-  const functionName = args[1] ?? defaultEntryFnName(ownFunctions);
+  const { ownFunctions, program, registry } = await loadCliProgram(
+    sourcePath,
+    loadOptions,
+  );
+  const functionName = positional[1] ?? defaultEntryFnName(ownFunctions);
   if (!functionName) {
     console.error("Error: No functions found");
     process.exit(1);
@@ -340,18 +769,22 @@ const handleSignature = async (args: string[]) => {
 };
 
 const handleTranspile = async (args: string[], lang: "ts" | "py") => {
-  const filePath = args[0];
+  const { positional, loadOptions } = extractLoadFlags(args);
+  const filePath = positional[0];
   if (!filePath) {
     console.error("Error: No .ss file specified");
     process.exit(1);
   }
 
   const sourcePath = absolutizePath(filePath);
-  const { ownFunctions, program } = await loadCliProgram(sourcePath);
+  const { ownFunctions, program } = await loadCliProgram(
+    sourcePath,
+    loadOptions,
+  );
   const mainFn = ownFunctions.filter(isUserNamedFn).find((f) =>
     f.name === "main"
   );
-  const functionName = args[1] ?? mainFn?.name;
+  const functionName = positional[1] ?? mainFn?.name;
   if (!functionName && ownFunctions.filter(isUserNamedFn).length === 0) {
     console.error("Error: No functions found");
     process.exit(1);
@@ -367,6 +800,8 @@ type TestCliArgs = {
   readonly filePath: string | null;
   readonly noCache: boolean;
   readonly cacheFile: string;
+  readonly allowOutsideCwd: boolean;
+  readonly offline: boolean;
 };
 
 const parseTestCliArgs = (
@@ -376,12 +811,20 @@ const parseTestCliArgs = (
     filePath: null,
     noCache: false,
     cacheFile: DEFAULT_TEST_CACHE_PATH,
+    allowOutsideCwd: false,
+    offline: false,
   },
 ): TestCliArgs => {
   if (idx >= args.length) return acc;
   const arg = args[idx];
   if (arg === "--no-cache") {
     return parseTestCliArgs(args, idx + 1, { ...acc, noCache: true });
+  }
+  if (arg === "--allow-outside-cwd") {
+    return parseTestCliArgs(args, idx + 1, { ...acc, allowOutsideCwd: true });
+  }
+  if (arg === "--offline") {
+    return parseTestCliArgs(args, idx + 1, { ...acc, offline: true });
   }
   if (arg === "--cache-file") {
     if (idx + 1 >= args.length) {
@@ -407,6 +850,7 @@ const parseTestCliArgs = (
 const runTestFile = async (
   filePath: string,
   cache: Set<string> | null,
+  loadOptions: CliLoadOptions = {},
 ): Promise<{
   readonly passed: number;
   readonly failed: number;
@@ -414,7 +858,10 @@ const runTestFile = async (
   readonly cacheUpdated: boolean;
 }> => {
   const sourcePath = absolutizePath(filePath);
-  const { ownFunctions, program, registry } = await loadCliProgram(sourcePath);
+  const { ownFunctions, program, registry } = await loadCliProgram(
+    sourcePath,
+    loadOptions,
+  );
   const userFns = ownFunctions.filter(isUserNamedFn);
 
   if (userFns.length === 0) {
@@ -499,7 +946,10 @@ const handleTest = async (args: string[]) => {
       if (!parsed.filePath) {
         console.log(`\n${relativePath(absolutizePath(file))}`);
       }
-      const result = await runTestFile(file, cache);
+      const result = await runTestFile(file, cache, {
+        allowOutsideCwd: parsed.allowOutsideCwd,
+        offline: parsed.offline,
+      });
       return {
         passed: acc.passed + result.passed,
         failed: acc.failed + result.failed,
@@ -540,8 +990,11 @@ const collectDocs = (
 };
 
 const handleCheck = async (args: string[]) => {
-  const syntaxOnly = args.includes("--syntax-only");
-  const files = args.filter((a) => !a.startsWith("-"));
+  const { positional: files, flags, loadOptions } = extractLoadFlags(
+    args,
+    new Set(["--syntax-only"]),
+  );
+  const syntaxOnly = flags.has("--syntax-only");
   if (files.length === 0) {
     console.error("Error: No .ss file specified");
     process.exit(1);
@@ -552,6 +1005,7 @@ const handleCheck = async (args: string[]) => {
     try {
       const { ownFunctions, program, registry } = await loadCliProgram(
         sourcePath,
+        loadOptions,
       );
       const userFns = ownFunctions.filter(isUserNamedFn);
       if (!syntaxOnly) {

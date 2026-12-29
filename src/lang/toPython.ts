@@ -184,10 +184,12 @@ def _build_safe_http_url(args: dict) -> str:
         declared_host = f"{u.hostname}:{u.port}" if u.port else (u.hostname or "")
     if not declared_host or not _HOST_RE.match(declared_host):
         raise ValueError(f"Invalid declared host '{declared_host}'")
-    subdomain = args.get("subdomain")
-    if subdomain is not None and subdomain != "":
-        if not _SUBDOMAIN_RE.match(_builtins.str(subdomain)):
+    if "subdomain" in args:
+        subdomain = args["subdomain"]
+        if not _builtins.isinstance(subdomain, _builtins.str) or subdomain == "" or not _SUBDOMAIN_RE.match(subdomain):
             raise ValueError(f"Invalid subdomain '{subdomain}'")
+    else:
+        subdomain = None
     path = args.get("path")
     if path is not None and path != "":
         if not path.startswith("/") or path.startswith("//") or path.startswith("/\\\\"):
@@ -741,21 +743,51 @@ async def _op_random_bytes(args: dict) -> dict:
 
 
 async def _op_http_request(args: dict, ctx: ExecutionContext) -> dict:
-    url = _build_safe_http_url(args)
+    initial_url = _build_safe_http_url(args)
+    raw_host = args.get("host")
+    if raw_host is not None and raw_host != "":
+        declared_host = _builtins.str(raw_host)
+    else:
+        u0 = _urllib_parse.urlsplit(initial_url)
+        declared_host = f"{u0.hostname}:{u0.port}" if u0.port else (u0.hostname or "")
     if _aiohttp is None:
         raise RuntimeError("aiohttp is required for httpRequest. Install with: pip install aiohttp")
     session = ctx.fetch or _aiohttp.ClientSession()
     timeout = _aiohttp.ClientTimeout(total=(args.get("timeout") or 60000) / 1000)
     try:
-        async with session.request(
-            args.get("method", "GET"),
-            url,
-            headers=args.get("headers"),
-            data=args.get("body"),
-            timeout=timeout,
-        ) as resp:
-            body = await resp.text()
-            return {"status": resp.status, "body": body, "ok": True, "error": ""}
+        current_url = initial_url
+        current_method = args.get("method", "GET")
+        current_body = args.get("body")
+        for hops in _builtins.range(6):
+            async with session.request(
+                current_method,
+                current_url,
+                headers=args.get("headers"),
+                data=current_body,
+                timeout=timeout,
+                allow_redirects=False,
+            ) as resp:
+                if resp.status not in (301, 302, 303, 307, 308):
+                    body = await resp.text()
+                    return {"status": resp.status, "body": body, "ok": True, "error": ""}
+                loc = resp.headers.get("location")
+                if not loc:
+                    body = await resp.text()
+                    return {"status": resp.status, "body": body, "ok": True, "error": ""}
+                if hops == 5:
+                    return {"status": 0, "body": "", "ok": False, "error": "Too many HTTP redirects (max 5)"}
+                next_url = _urllib_parse.urljoin(current_url, loc)
+                if current_url.startswith("https://") and not next_url.startswith("https://"):
+                    return {"status": 0, "body": "", "ok": False, "error": f"Blocked HTTP redirect downgrade from HTTPS to '{next_url}'"}
+                _redir_args = {"host": declared_host, "url": next_url}
+                if "subdomain" in args:
+                    _redir_args["subdomain"] = args["subdomain"]
+                _build_safe_http_url(_redir_args)
+                current_url = next_url
+                if resp.status == 303 or (resp.status in (301, 302) and current_method == "POST"):
+                    current_method = "GET"
+                    current_body = None
+        return {"status": 0, "body": "", "ok": False, "error": "Too many HTTP redirects (max 5)"}
     except _asyncio.TimeoutError:
         return {"status": 0, "body": f"REQUEST_TIMEOUT: The request timed out after {args.get('timeout') or 60000}ms.", "ok": False, "error": "REQUEST_TIMEOUT"}
     except Exception as e:
@@ -1116,26 +1148,27 @@ const emitValue = (v: Value, fns: FnMap): string => {
       const fnName = fnExprName(v.fn);
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
-      const param = fn.params[0].name;
+      const pyFn = pyIdent(fnName);
+      const param = pyIdent(fn.params[0].name);
       const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
       const capKwargs = (v.captures ?? [])
-        .map((c) => `${c.key}=${emitValue(c.value, fns)}`)
+        .map((c) => `${pyIdent(c.key)}=${emitValue(c.value, fns)}`)
         .join(", ");
       if (hasIdx) {
-        const idxParam = fn.params[1].name;
+        const idxParam = pyIdent(fn.params[1].name);
         const kwargs = capKwargs
           ? `${param}=${param}, ${idxParam}=${idxParam}, ${capKwargs}, _ctx=_ctx`
           : `${param}=${param}, ${idxParam}=${idxParam}, _ctx=_ctx`;
         return `await _map_indexed_async(${
           emitValue(v.array, fns)
-        }, lambda ${param}, ${idxParam}: ${fnName}(${kwargs}))`;
+        }, lambda ${param}, ${idxParam}: ${pyFn}(${kwargs}))`;
       }
       const kwargs = capKwargs
         ? `${param}=${param}, ${capKwargs}, _ctx=_ctx`
         : `${param}=${param}, _ctx=_ctx`;
       return `await _map_async(${
         emitValue(v.array, fns)
-      }, lambda ${param}: ${fnName}(${kwargs}))`;
+      }, lambda ${param}: ${pyFn}(${kwargs}))`;
     }
     case "filter": {
       if (v.fn.kind === "override") {
@@ -1146,26 +1179,27 @@ const emitValue = (v: Value, fns: FnMap): string => {
       const fnName = fnExprName(v.fn);
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
-      const param = fn.params[0].name;
+      const pyFn = pyIdent(fnName);
+      const param = pyIdent(fn.params[0].name);
       const hasIdx = fn.params.length - (v.captures?.length ?? 0) === 2;
       const capKwargs = (v.captures ?? [])
-        .map((c) => `${c.key}=${emitValue(c.value, fns)}`)
+        .map((c) => `${pyIdent(c.key)}=${emitValue(c.value, fns)}`)
         .join(", ");
       if (hasIdx) {
-        const idxParam = fn.params[1].name;
+        const idxParam = pyIdent(fn.params[1].name);
         const kwargs = capKwargs
           ? `${param}=${param}, ${idxParam}=${idxParam}, ${capKwargs}, _ctx=_ctx`
           : `${param}=${param}, ${idxParam}=${idxParam}, _ctx=_ctx`;
         return `await _filter_indexed_async(${
           emitValue(v.array, fns)
-        }, lambda ${param}, ${idxParam}: ${fnName}(${kwargs}))`;
+        }, lambda ${param}, ${idxParam}: ${pyFn}(${kwargs}))`;
       }
       const kwargs = capKwargs
         ? `${param}=${param}, ${capKwargs}, _ctx=_ctx`
         : `${param}=${param}, _ctx=_ctx`;
       return `await _filter_async(${
         emitValue(v.array, fns)
-      }, lambda ${param}: ${fnName}(${kwargs}))`;
+      }, lambda ${param}: ${pyFn}(${kwargs}))`;
     }
     case "reduce": {
       if (v.fn.kind === "override") {
@@ -1176,17 +1210,18 @@ const emitValue = (v: Value, fns: FnMap): string => {
       const fnName = fnExprName(v.fn);
       const fn = fns.get(fnName);
       if (!fn) throw new Error(`Unknown function: '${fnName}'`);
-      const p0 = fn.params[0].name;
-      const p1 = fn.params[1].name;
+      const pyFn = pyIdent(fnName);
+      const p0 = pyIdent(fn.params[0].name);
+      const p1 = pyIdent(fn.params[1].name);
       const capKwargs = (v.captures ?? [])
-        .map((c) => `${c.key}=${emitValue(c.value, fns)}`)
+        .map((c) => `${pyIdent(c.key)}=${emitValue(c.value, fns)}`)
         .join(", ");
       const kwargs = capKwargs
         ? `${p0}=${p0}, ${p1}=${p1}, ${capKwargs}, _ctx=_ctx`
         : `${p0}=${p0}, ${p1}=${p1}, _ctx=_ctx`;
       return `await _reduce_async(${
         emitValue(v.array, fns)
-      }, lambda ${p0}, ${p1}: ${fnName}(${kwargs}), ${
+      }, lambda ${p0}, ${p1}: ${pyFn}(${kwargs}), ${
         emitValue(v.initial, fns)
       })`;
     }
@@ -1446,6 +1481,15 @@ const collectTransitiveDeps = (
 
 export const toPython = (program: Program, functionName?: string): string => {
   const fns: FnMap = new Map(program.functions.map((f) => [f.name, f]));
+  for (const imp of program.imports) {
+    for (const name of imp.names) {
+      if (!fns.has(name)) {
+        throw new Error(
+          `Unresolved import '${name}' from "${imp.source}" — bundle or inline imports before transpiling`,
+        );
+      }
+    }
+  }
   if (functionName && !fns.has(functionName)) {
     throw new Error(`Function '${functionName}' not found`);
   }

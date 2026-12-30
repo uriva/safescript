@@ -52,11 +52,36 @@ export const trackPlaygroundDeploy = (
   });
 };
 
+export const MAX_HANDOFF_CODE_CHARS = 16000;
+
+export const encodeBase64Url = (input: string): string => {
+  const bytes = new TextEncoder().encode(input);
+  const binary = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+};
+
 const utmUrl = (baseUrl: string, medium: string, campaign: string): string =>
   `${baseUrl}/?utm_source=safescript_site&utm_medium=${encodeURIComponent(medium)}&utm_campaign=${encodeURIComponent(campaign)}`;
 
 export const SAFEAPP_URL = (medium: string, campaign: string): string =>
   utmUrl("https://app.safescript.cc", medium, campaign);
+
+export const SAFEAPP_HANDOFF_URL = (
+  medium: string,
+  campaign: string,
+  source: string,
+  preset: string,
+): string => {
+  const baseUrl = SAFEAPP_URL(medium, campaign);
+  const encoded = encodeBase64Url(source);
+  if (encoded.length > MAX_HANDOFF_CODE_CHARS) {
+    return baseUrl;
+  }
+  return `${baseUrl}#code=${encoded}&preset=${encodeURIComponent(preset)}`;
+};
 
 export const TACTICS_URL_FOR = (medium: string, campaign: string): string =>
   utmUrl("https://tactics.uriv.me", medium, campaign);

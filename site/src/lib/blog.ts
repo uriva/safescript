@@ -1,11 +1,21 @@
-import { SAFEAPP_URL } from "@/lib/analytics";
+import { SAFEAPP_HANDOFF_URL, SAFEAPP_URL } from "@/lib/analytics";
 import { TACTICS_BLOG_POST } from "./blog-tactics";
+import {
+  type BlogFeaturedSnippet,
+  RATTLE_BLOOD_CRM_SNIPPET,
+} from "./featured-snippets";
+
+export { type BlogFeaturedSnippet, RATTLE_BLOOD_CRM_SNIPPET };
 
 export type BlogMetric = {
   readonly label: string;
   readonly value: string;
   readonly detail: string;
 };
+
+export type BlogContentBlock =
+  | { readonly kind: "markdown"; readonly markdown: string }
+  | { readonly kind: "featured_snippet"; readonly snippet: BlogFeaturedSnippet };
 
 export type BlogPost = {
   readonly slug: string;
@@ -16,10 +26,12 @@ export type BlogPost = {
   readonly ogImage?: string;
   readonly tags: readonly string[];
   readonly metrics: readonly BlogMetric[];
+  readonly featuredSnippet?: BlogFeaturedSnippet;
   readonly content: string;
+  readonly blocks?: readonly BlogContentBlock[];
 };
 
-const RATTLE_BLOOD_FILELESS = `
+const RATTLE_BLOOD_FILELESS_BEFORE_CRM = `
 Two new AI-first programming languages dropped in December 2026: **Rattle** from Anthropic and **Blood** from Anomaly (the team behind OpenCode). Both are serious engineering efforts built around the idea that agents will write most code going forward.
 
 Seeing both land in the same month raises an obvious question: does safescript still need to exist?
@@ -79,23 +91,9 @@ Software is splitting in two:
 ## What file-less programming looks like in practice
 
 Here is a complete, live, multi-user CRM on [SafeApp](${SAFEAPP_URL("blog_inline", "rattle-blood-and-file-less-programming")}), which uses safescript as a file-less entity store of discrete functions:
+`.trim();
 
-\`\`\`safescript
-add = (lead) => dbTransact({ namespace: "leads", patch: lead })
-
-render = () => (
-  <Card title="Leads CRM">
-    <Table rows={dbQuery("leads").items} />
-    <form onSubmit={add}>
-      <input name="company" placeholder="Company" />
-      <input name="contact" placeholder="Contact" />
-      <input name="status" placeholder="Status" />
-      <button type="submit">Add</button>
-    </form>
-  </Card>
-)
-\`\`\`
-
+const RATTLE_BLOOD_FILELESS_AFTER_CRM = `
 That is 12 lines. No repo, no schema migration boilerplate, no REST router, no client/server split code, no Dockerfile.
 
 It stays 12 lines because the static signature removes whole layers of glue:
@@ -112,6 +110,18 @@ None of this means safescript replaces Blood or Rattle. If you are building a se
 
 Rattle and Blood are making file-based systems programming faster and safer for agents. The bigger shift for everyday apps is dropping files, git repos, and manual code review altogether.
 `.trim();
+
+const RATTLE_BLOOD_FILELESS = [
+  RATTLE_BLOOD_FILELESS_BEFORE_CRM,
+  `\`\`\`safescript\n${RATTLE_BLOOD_CRM_SNIPPET.code}\n\`\`\``,
+  RATTLE_BLOOD_FILELESS_AFTER_CRM,
+].join("\n\n");
+
+const RATTLE_BLOOD_BLOCKS: readonly BlogContentBlock[] = [
+  { kind: "markdown", markdown: RATTLE_BLOOD_FILELESS_BEFORE_CRM },
+  { kind: "featured_snippet", snippet: RATTLE_BLOOD_CRM_SNIPPET },
+  { kind: "markdown", markdown: RATTLE_BLOOD_FILELESS_AFTER_CRM },
+];
 
 const REWRITING_TWO_BACKENDS = `
 When people hear "Turing-incomplete programming language", the reaction is usually some version of "cool for ten-line agent scripts, useless for a real backend." Remove \`for\`, \`while\`, recursion, \`try/catch\`, and \`async/await\`, and surely real application code gets longer and more awkward.
@@ -289,7 +299,9 @@ export const BLOG_POSTS: readonly BlogPost[] = [
         detail: "Live DB, UI, RPC split & policy checks with 0 files",
       },
     ],
+    featuredSnippet: RATTLE_BLOOD_CRM_SNIPPET,
     content: RATTLE_BLOOD_FILELESS,
+    blocks: RATTLE_BLOOD_BLOCKS,
   },
   {
     slug: "rewriting-two-backends-in-safescript",
@@ -323,3 +335,16 @@ export const BLOG_POSTS: readonly BlogPost[] = [
 
 export const getBlogPost = (slug: string): BlogPost | undefined =>
   BLOG_POSTS.find((p) => p.slug === slug);
+
+export const getBlogBlocks = (post: BlogPost): readonly BlogContentBlock[] =>
+  post.blocks ?? [{ kind: "markdown", markdown: post.content }];
+
+export const getBlogSafeAppUrl = (post: BlogPost, medium = "blog"): string =>
+  post.featuredSnippet
+    ? SAFEAPP_HANDOFF_URL(
+        medium,
+        post.slug,
+        post.featuredSnippet.code,
+        post.featuredSnippet.preset,
+      )
+    : SAFEAPP_URL(medium, post.slug);

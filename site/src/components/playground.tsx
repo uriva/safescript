@@ -3,6 +3,7 @@
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, Play, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
+  SAFEAPP_HANDOFF_URL,
   SAFEAPP_URL,
   trackCtaClick,
   trackPlaygroundDeploy,
@@ -70,24 +71,6 @@ type UiNode = {
 };
 
 const PLAYGROUND_DEPLOY_BASE_URL = SAFEAPP_URL("playground", "deploy_handoff");
-const MAX_HANDOFF_CODE_CHARS = 16000;
-
-const encodeBase64Url = (input: string): string => {
-  const bytes = new TextEncoder().encode(input);
-  const binary = Array.from(bytes, (b) => String.fromCharCode(b)).join("");
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-};
-
-const buildSafeAppDeployUrl = (source: string, preset: PresetId): string => {
-  const encoded = encodeBase64Url(source);
-  if (encoded.length > MAX_HANDOFF_CODE_CHARS) {
-    return PLAYGROUND_DEPLOY_BASE_URL;
-  }
-  return `${PLAYGROUND_DEPLOY_BASE_URL}#code=${encoded}&preset=${encodeURIComponent(preset)}`;
-};
 
 const PRESETS: readonly Preset[] = [
   {
@@ -428,7 +411,8 @@ export const Playground = () => {
   const activePreset = PRESETS.find((p) => p.id === activeId) ?? PRESETS[0];
 
   const deployUrl = React.useMemo(
-    () => buildSafeAppDeployUrl(code, activePreset.id),
+    () =>
+      SAFEAPP_HANDOFF_URL("playground", "deploy_handoff", code, activePreset.id),
     [code, activePreset.id],
   );
 

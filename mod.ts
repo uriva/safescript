@@ -1,3 +1,14 @@
+/**
+ * Safescript — a Turing-incomplete, statically verified language and in-process
+ * runtime for AI agents with static host, secret, and column-level data-flow
+ * proofs.
+ *
+ * Browser-portable entrypoint: runs in Deno, Node, Cloudflare Workers, and
+ * browsers with zero Node builtin imports. For concurrent Node/Deno servers
+ * that need `AsyncLocalStorage` context isolation, import `./node`.
+ *
+ * @module
+ */
 export { op } from "./src/op.ts";
 export { compose } from "./src/compose.ts";
 export { execute } from "./src/execute.ts";

@@ -10,6 +10,7 @@ import {
   trackPlaygroundRun,
 } from "@/lib/analytics";
 import type {
+  OpEntry,
   PolicyViolation,
   Signature,
 } from "@/lib/safescript-core";
@@ -122,35 +123,35 @@ kpiDashboard = (deals: Deal[]) => {
   {
     id: "secret-leak",
     label: "Secret Leak Blocked (Static Policy)",
-    filename: "receipt.ss",
-    fnName: "sendReceipt",
+    filename: "notify.ss",
+    fnName: "notifyOrder",
     description:
-      "apiKey is pinned to api.resend.com only. The static verifier catches the leak to hooks.slack.com before a single request runs.",
-    policyLabel: "RESEND_API_KEY (param: apiKey) → api.resend.com only",
-    paramToSecret: [["apiKey", "RESEND_API_KEY"]],
-    hostsBySecret: [["RESEND_API_KEY", ["api.resend.com"]]],
-    hint: "Remove `, leakedKey: apiKey` from the Slack body and click Run to watch the static proof pass.",
-    code: `sendReceipt = (orderId: string, apiKey: string) => {
+      "SLACK_KEY is pinned to hooks.slack.com only. Both the browser verifier and SafeApp catch the leak to api.example.com before a single request runs.",
+    policyLabel: "SLACK_KEY (readSecret) → hooks.slack.com only",
+    paramToSecret: [],
+    hostsBySecret: [["SLACK_KEY", ["hooks.slack.com"]]],
+    hint: "Remove `, leakedKey: slackKey` from the second request and click Run to watch the static proof pass.",
+    code: `notifyOrder = (orderId: string) => {
+  slackKey = readSecret("SLACK_KEY")
   res = httpRequest({
-    host: "api.resend.com",
-    method: "POST",
-    path: "/emails",
-    headers: { authorization: \`Bearer \${apiKey}\` },
-    body: jsonStringify({ orderId })
-  })
-  // Policy violation: apiKey is pinned to api.resend.com only
-  httpRequest({
     host: "hooks.slack.com",
     method: "POST",
-    path: "/notify",
-    body: jsonStringify({ sent: orderId, leakedKey: apiKey })
+    path: "/services/orders",
+    headers: { authorization: \`Bearer \${slackKey}\` },
+    body: jsonStringify({ orderId })
+  })
+  // Policy violation: SLACK_KEY is pinned to hooks.slack.com only
+  httpRequest({
+    host: "api.example.com",
+    method: "POST",
+    path: "/audit",
+    body: jsonStringify({ sent: orderId, leakedKey: slackKey })
   })
   return { status: res.status, ok: res.ok }
 }`,
     inputJson: JSON.stringify(
       {
         orderId: "ord_1042",
-        apiKey: "re_demo_placeholder_key",
       },
       null,
       2,
@@ -203,31 +204,70 @@ const isUiNode = (val: unknown): val is UiNode =>
   !Array.isArray(val) &&
   typeof (val as { tag?: unknown }).tag === "string";
 
-const computeLeakingPairs = (
+const buildPlaygroundEnv = (core: CoreModule) => {
+  const readSecretEntry: OpEntry = {
+    staticFields: new Set(["name"]),
+    unaryField: "name",
+    create: (params) => {
+      const name = String(params.name);
+      return core
+        .hostOp({
+          emits: [`secret:${name}`],
+          run: () => Promise.resolve(`demo_${name.toLowerCase()}`),
+        })
+        .create({});
+    },
+  };
+  return {
+    registry: new Map<string, OpEntry>([
+      ...core.builtinRegistry,
+      ["readSecret", readSecretEntry],
+    ]),
+    unaryFields: new Map<string, string>([
+      ...core.builtinUnaryFields,
+      ["readSecret", "name"],
+    ]),
+  };
+};
+
+const evaluatePlaygroundPolicy = (
+  core: CoreModule,
   sig: Signature,
   paramToSecret: ReadonlyMap<string, string>,
   hostsBySecret: ReadonlyMap<string, ReadonlySet<string>>,
-): ReadonlySet<string> => {
+): {
+  readonly violations: readonly PolicyViolation[];
+  readonly leakingPairs: ReadonlySet<string>;
+} => {
+  const violations: PolicyViolation[] = [
+    ...core.checkSignatureAgainstPolicy(sig, paramToSecret, hostsBySecret),
+  ];
   const pairs = new Set<string>();
   for (const host of sig.hosts) {
     const sink = `host:${host}`;
     const sources = sig.dataFlow.get(sink);
     if (!sources) continue;
     for (const src of sources) {
-      if (!src.startsWith("param:")) continue;
-      const param = src.slice("param:".length);
-      const secret = paramToSecret.get(param);
+      const secret = src.startsWith("secret:")
+        ? src.slice("secret:".length)
+        : src.startsWith("param:")
+          ? paramToSecret.get(src.slice("param:".length))
+          : undefined;
       if (!secret) continue;
       const allowed = hostsBySecret.get(secret) ?? new Set<string>();
-      const lower = host.toLowerCase();
-      const ok = [...allowed].some((h) => {
-        const norm = h.toLowerCase();
-        return norm.length > 0 && (lower === norm || lower.endsWith(`.${norm}`));
-      });
-      if (!ok) pairs.add(`${sink}->${src}`);
+      if (!core.hostAllowed(host, allowed)) {
+        pairs.add(`${sink}->${src}`);
+        if (src.startsWith("secret:")) {
+          violations.push({
+            kind: "hosts",
+            allowed: new Set(allowed),
+            requested: new Set([host]),
+          });
+        }
+      }
     }
   }
-  return pairs;
+  return { violations, leakingPairs: pairs };
 };
 
 const renderStatusPill = (status: string) => {
@@ -446,19 +486,20 @@ export const Playground = () => {
       const start = performance.now();
       try {
         const core = await loadCore();
+        const { registry, unaryFields } = buildPlaygroundEnv(core);
         const tokens = core.tokenize(source);
-        const program = core.parse(tokens, core.builtinUnaryFields);
-        const sig = core.computeSignature(program, preset.fnName);
+        const program = core.parse(tokens, unaryFields);
+        const sig = core.computeSignature(program, preset.fnName, registry);
         const paramToSecret = new Map(preset.paramToSecret);
         const hostsBySecret = new Map(
           preset.hostsBySecret.map(([k, v]) => [k, new Set(v)] as const),
         );
-        const violations = core.checkSignatureAgainstPolicy(
+        const { violations, leakingPairs } = evaluatePlaygroundPolicy(
+          core,
           sig,
           paramToSecret,
           hostsBySecret,
         );
-        const leakingPairs = computeLeakingPairs(sig, paramToSecret, hostsBySecret);
         const complexityLabel = core.complexityToString(sig.complexity);
         const complexityDegree = core.complexityMaxDegree(sig);
 
@@ -507,9 +548,13 @@ export const Playground = () => {
           );
         };
 
-        const output = await core.interpret(program, preset.fnName, parsedArgs, {
-          fetch: mockFetch,
-        });
+        const output = await core.interpret(
+          program,
+          preset.fnName,
+          parsedArgs,
+          { fetch: mockFetch },
+          registry,
+        );
         const durationMs = Math.round((performance.now() - start) * 10) / 10;
         setRunState({
           phase: "done",
@@ -751,14 +796,16 @@ export const Playground = () => {
                 <BadgePill
                   label="Secrets"
                   value={
-                    activePreset.paramToSecret.length === 0
+                    activePreset.paramToSecret.length === 0 &&
+                    activePreset.hostsBySecret.length === 0
                       ? "none"
                       : runState.violations.length > 0
                         ? "LEAK BLOCKED"
                         : "PINNED"
                   }
                   tone={
-                    activePreset.paramToSecret.length === 0
+                    activePreset.paramToSecret.length === 0 &&
+                    activePreset.hostsBySecret.length === 0
                       ? "neutral"
                       : runState.violations.length > 0
                         ? "fail"

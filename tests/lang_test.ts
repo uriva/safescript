@@ -3815,4 +3815,38 @@ Deno.test("parse - .indexOf() and unsupported method errors guide to boolean str
     unsupportedErr.message.includes("stringIncludes({ haystack, needle }),"),
     false,
   );
+  assertEquals(
+    unsupportedErr.message.includes("https://safescript.cc/llms.txt"),
+    true,
+  );
+});
+
+Deno.test("parse - === and !== give actionable hints and cite https://safescript.cc/llms.txt", () => {
+  const eqErr = assertThrows(
+    () => parseSource(`main = (a: number, b: number) => a === b`),
+    Error,
+  );
+  assertEquals(eqErr.message.includes("Use '==' instead"), true);
+  assertEquals(eqErr.message.includes("https://safescript.cc/llms.txt"), true);
+  assertEquals(
+    eqErr.message.includes("safescript/safescript-language-reference"),
+    false,
+  );
+
+  const neqErr = assertThrows(
+    () => parseSource(`main = (a: number, b: number) => a !== b`),
+    Error,
+  );
+  assertEquals(neqErr.message.includes("Use '!=' instead"), true);
+  assertEquals(neqErr.message.includes("https://safescript.cc/llms.txt"), true);
+
+  const kwErr = assertThrows(
+    () => parseSource(`main = () => { const x = 1\n return x }`),
+    Error,
+  );
+  assertEquals(kwErr.message.includes("https://safescript.cc/llms.txt"), true);
+  assertEquals(
+    kwErr.message.includes("safescript/safescript-language-reference"),
+    false,
+  );
 });

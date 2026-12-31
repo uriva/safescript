@@ -63,13 +63,32 @@ export type Token = {
   readonly col: number;
 };
 
+export type OpEntry = {
+  readonly staticFields: ReadonlySet<string>;
+  readonly unaryField?: string | null;
+  readonly create: (params: Record<string, unknown>) => unknown;
+};
+
 export const tokenize: (source: string) => Token[];
 export const parse: (
   tokens: Token[],
   unaryFields?: ReadonlyMap<string, string>,
 ) => Program;
+export const builtinRegistry: ReadonlyMap<string, OpEntry>;
 export const builtinUnaryFields: ReadonlyMap<string, string>;
-export const computeSignature: (program: Program, fnName: string) => Signature;
+export const hostAllowed: (
+  hostname: string,
+  allowedHosts: ReadonlySet<string>,
+) => boolean;
+export const hostOp: (spec: {
+  readonly emits?: readonly string[];
+  readonly run: (input: Record<string, unknown>) => Promise<unknown>;
+}) => OpEntry;
+export const computeSignature: (
+  program: Program,
+  fnName: string,
+  registry?: ReadonlyMap<string, OpEntry>,
+) => Signature;
 export const checkSignatureAgainstPolicy: (
   sig: Signature,
   paramToSecret: ReadonlyMap<string, string>,
@@ -83,4 +102,5 @@ export const interpret: (
   functionName: string,
   args: Record<string, unknown>,
   ctx: ExecutionContext,
+  registry?: ReadonlyMap<string, OpEntry>,
 ) => Promise<unknown>;

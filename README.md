@@ -12,11 +12,22 @@ curl -fsSL https://raw.githubusercontent.com/uriva/safescript/main/install.sh | 
 safescript run script.ss
 ```
 
-Installs the CLI globally on macOS / Ubuntu. Also available as a library:
+Installs the CLI globally on macOS / Ubuntu. Also available as a library and as
+installable AI coding agent skills (`safescript` + `safeapp`):
 
 ```sh
 deno add jsr:@uri/safescript     # Deno
 npx jsr add @uri/safescript      # npm
+npx skills add uriva/safescript  # Claude Code / Codex / Cursor skills
+```
+
+Deploy a live Safescript mini app with zero sign-in via
+[SafeApp](https://app.safescript.cc) ([agent spec](https://app.safescript.cc/llms.txt)):
+
+```sh
+curl -fsSL -X POST "https://app.safescript.cc/api/v1/apps?title=Hello+SafeApp" \
+  -H "Content-Type: text/plain" \
+  --data 'render = () => <Card title="Hello SafeApp"><Stat label="Status" value="Live" /></Card>'
 ```
 
 ## Why this exists

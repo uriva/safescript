@@ -197,11 +197,14 @@ const isIdentLike = (kind: TokenKind): boolean =>
   kind === "ident" || kind === "from" || kind === "as" || kind === "perms" ||
   kind === "hash";
 
+const SYNTAX_REF_HINT =
+  "Check syntax reference: https://safescript.cc/llms.txt.";
+
 const expectIdent = (s: ParserState): Token => {
   const tok = peek(s);
   if (!isIdentLike(tok.kind)) {
     throw new Error(
-      `Expected 'ident' but got '${tok.kind}' ("${tok.value}") at ${tok.line}:${tok.col}. Check syntax reference: safescript/safescript-language-reference.`,
+      `Expected 'ident' but got '${tok.kind}' ("${tok.value}") at ${tok.line}:${tok.col}. ${SYNTAX_REF_HINT}`,
     );
   }
   return advance(s);
@@ -211,7 +214,7 @@ const expect = (s: ParserState, kind: TokenKind): Token => {
   const tok = advance(s);
   if (tok.kind !== kind) {
     throw new Error(
-      `Expected '${kind}' but got '${tok.kind}' ("${tok.value}") at ${tok.line}:${tok.col}. Check syntax reference: safescript/safescript-language-reference.`,
+      `Expected '${kind}' but got '${tok.kind}' ("${tok.value}") at ${tok.line}:${tok.col}. ${SYNTAX_REF_HINT}`,
     );
   }
   return tok;
@@ -588,7 +591,13 @@ const comparisonOps: ReadonlySet<string> = new Set([
 const parseComparison = (s: ParserState): Value => {
   let left = parseAdditive(s);
   while (comparisonOps.has(peek(s).kind)) {
-    const op = advance(s).kind as BinaryOp;
+    const opTok = advance(s);
+    const op = opTok.kind as BinaryOp;
+    if ((op === "==" || op === "!=") && peek(s).kind === "=") {
+      throw new Error(
+        `Safescript does not have '${op}=' at ${opTok.line}:${opTok.col}. Use '${op}' instead (equality in Safescript is already strict). ${SYNTAX_REF_HINT}`,
+      );
+    }
     const right = parseAdditive(s);
     left = { kind: "binary_op", op, left, right };
   }
@@ -960,21 +969,21 @@ const parseMethodOrNamespaceCall = (
   }
   if (field === "map" || field === "filter") {
     throw new Error(
-      `Method '.${field}(...)' is not supported at ${line}:${col}. In Safescript, use the top-level '${field}(fn, array)' form instead (e.g. ${field}((x) => ..., arr)). Check syntax reference: safescript/safescript-language-reference.`,
+      `Method '.${field}(...)' is not supported at ${line}:${col}. In Safescript, use the top-level '${field}(fn, array)' form instead (e.g. ${field}((x) => ..., arr)). ${SYNTAX_REF_HINT}`,
     );
   }
   if (field === "reduce") {
     throw new Error(
-      `Method '.reduce(...)' is not supported at ${line}:${col}. In Safescript, use the top-level 'reduce(fn, initial, array)' form instead. Check syntax reference: safescript/safescript-language-reference.`,
+      `Method '.reduce(...)' is not supported at ${line}:${col}. In Safescript, use the top-level 'reduce(fn, initial, array)' form instead. ${SYNTAX_REF_HINT}`,
     );
   }
   if (field === "indexOf") {
     throw new Error(
-      `Method '.indexOf(...)' is not supported at ${line}:${col}. Use 'str.includes(needle)' (returns boolean directly; note 'stringIncludes(...)' returns { result: boolean }) or 'stringRegex(str, pattern)'. Check syntax reference: safescript/safescript-language-reference.`,
+      `Method '.indexOf(...)' is not supported at ${line}:${col}. Use 'str.includes(needle)' (returns boolean directly; note 'stringIncludes(...)' returns { result: boolean }) or 'stringRegex(str, pattern)'. ${SYNTAX_REF_HINT}`,
     );
   }
   throw new Error(
-    `Method call '.${field}(...)' is not supported in Safescript at ${line}:${col}. Use built-in string/array syntax (such as str.includes(needle), str.toLowerCase(), str.slice(start, end), str.split(delim)) or top-level ops (keys(obj), slice(str, start, end), split(str, delim), stringIncludes({ haystack, needle }).result). Check syntax reference: safescript/safescript-language-reference.`,
+    `Method call '.${field}(...)' is not supported in Safescript at ${line}:${col}. Use built-in string/array syntax (such as str.includes(needle), str.toLowerCase(), str.slice(start, end), str.split(delim)) or top-level ops (keys(obj), slice(str, start, end), split(str, delim), stringIncludes({ haystack, needle }).result). ${SYNTAX_REF_HINT}`,
   );
 };
 
@@ -1827,12 +1836,12 @@ const parseTagElement = (s: ParserState): Value =>
 const rejectUnsupportedUnaryCall = (tok: Token): never => {
   if (tok.value === "for" || tok.value === "while") {
     throw new Error(
-      `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.`,
+      `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. ${SYNTAX_REF_HINT}`,
     );
   }
   if (tok.value === "fetch") {
     throw new Error(
-      `Safescript does not support 'fetch' at ${tok.line}:${tok.col}. Use the built-in 'httpRequest' op instead (e.g. httpRequest("https://...") or httpRequest({ url: "...", headers: { ... } })). Check syntax reference: safescript/safescript-language-reference.`,
+      `Safescript does not support 'fetch' at ${tok.line}:${tok.col}. Use the built-in 'httpRequest' op instead (e.g. httpRequest("https://...") or httpRequest({ url: "...", headers: { ... } })). ${SYNTAX_REF_HINT}`,
     );
   }
   if (Object.hasOwn(BUILTIN_SIGNATURES, tok.value)) {
@@ -1841,7 +1850,7 @@ const rejectUnsupportedUnaryCall = (tok: Token): never => {
     );
   }
   throw new Error(
-    `Unknown op or function '${tok.value}' at ${tok.line}:${tok.col}. Check syntax reference: safescript/safescript-language-reference.`,
+    `Unknown op or function '${tok.value}' at ${tok.line}:${tok.col}. ${SYNTAX_REF_HINT}`,
   );
 };
 
@@ -2355,12 +2364,12 @@ const parseStatement = (s: ParserState): Statement | null => {
       tok.value === "async")
   ) {
     throw new Error(
-      `Unexpected JavaScript/TypeScript keyword '${tok.value}' at ${tok.line}:${tok.col}. Safescript is NOT JavaScript. Assignments must be written without keywords (\`x = expr\`). Check syntax reference: safescript/safescript-language-reference.`,
+      `Unexpected JavaScript/TypeScript keyword '${tok.value}' at ${tok.line}:${tok.col}. Safescript is NOT JavaScript. Assignments must be written without keywords (\`x = expr\`). ${SYNTAX_REF_HINT}`,
     );
   }
   if (tok.kind === "ident" && (tok.value === "for" || tok.value === "while")) {
     throw new Error(
-      `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. Check syntax reference: safescript/safescript-language-reference.`,
+      `Safescript does not support '${tok.value}' loops at ${tok.line}:${tok.col}. Safescript has no loops — use map(fn, arr), filter(fn, arr), or reduce(fn, initial, arr) for iteration. ${SYNTAX_REF_HINT}`,
     );
   }
   if (tok.kind === "if") {
@@ -2696,7 +2705,7 @@ const parseFnDef = (s: ParserState): FnDef => {
       tok.value === "const")
   ) {
     throw new Error(
-      `Unexpected JavaScript/TypeScript keyword '${tok.value}' at ${tok.line}:${tok.col}. Safescript is NOT JavaScript. Functions must be declared as \`name = (params) => { ... }\`. Check syntax reference: safescript/safescript-language-reference.`,
+      `Unexpected JavaScript/TypeScript keyword '${tok.value}' at ${tok.line}:${tok.col}. Safescript is NOT JavaScript. Functions must be declared as \`name = (params) => { ... }\`. ${SYNTAX_REF_HINT}`,
     );
   }
   let nameTok: Token;

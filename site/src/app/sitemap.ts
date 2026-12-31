@@ -32,6 +32,11 @@ const sitemap = (): MetadataRoute.Sitemap => [
     changeFrequency: "monthly",
     priority: 0.8,
   },
+  {
+    url: `${SITE_URL}/llms.txt`,
+    changeFrequency: "weekly",
+    priority: 0.7,
+  },
 ];
 
 export { sitemap as default };

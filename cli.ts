@@ -1,3 +1,14 @@
+/**
+ * Safescript command-line interface (`run`, `check`, `signature`,
+ * `transpile-ts`, `transpile-py`, `test`, and `skill`).
+ *
+ * Run directly with Deno:
+ * ```sh
+ * deno run --allow-read --allow-net jsr:@uri/safescript/cli check script.ss
+ * ```
+ *
+ * @module
+ */
 import process from "node:process";
 import nodePath from "node:path";
 import { realpath } from "node:fs/promises";
@@ -193,6 +204,10 @@ const MAX_REMOTE_REDIRECTS = 5;
 const REMOTE_FETCH_TIMEOUT_MS = 15_000;
 const MAX_REMOTE_SOURCE_BYTES = 10 * 1024 * 1024;
 
+/**
+ * Options controlling local workspace confinement and network access when
+ * loading `.ss` modules via the CLI.
+ */
 export type CliLoadOptions = {
   readonly allowOutsideCwd?: boolean;
   readonly offline?: boolean;
@@ -215,6 +230,10 @@ const resolveRealOrNormalized = async (p: string): Promise<string> => {
   }
 };
 
+/**
+ * Resolve a local `.ss` import path and enforce workspace confinement unless
+ * `allowOutsideCwd` is explicitly enabled.
+ */
 export const resolveConfinedLocalPath = async (
   importerPath: string,
   spec: string,
@@ -326,6 +345,10 @@ const parseIpv6 = (raw: string): readonly number[] | null => {
   return out;
 };
 
+/**
+ * Return `true` if `rawIp` is a loopback, link-local, RFC1918, carrier-grade
+ * NAT, metadata, or otherwise non-public IPv4/IPv6 address.
+ */
 export const isPrivateOrReservedIp = (rawIp: string): boolean => {
   const stripped = rawIp.trim().replace(/^\[|\]$/g, "");
   if (stripped.length === 0 || stripped.includes("%")) return true;
@@ -416,6 +439,10 @@ const defaultResolveIps = async (hostname: string): Promise<readonly string[]> =
   return results;
 };
 
+/**
+ * Validate a remote `http(s)` import URL against SSRF rules by checking its
+ * scheme, hostname, and DNS-resolved IP addresses.
+ */
 export const validateRemoteImportUrl = async (
   rawUrl: string,
   resolveIps: (hostname: string) => Promise<readonly string[]> =
@@ -468,6 +495,10 @@ export const validateRemoteImportUrl = async (
   return parsed;
 };
 
+/**
+ * Fetch remote `.ss` source code safely, validating redirects and enforcing
+ * byte-size limits.
+ */
 export const fetchSafeRemoteSource = async (
   rawUrl: string,
   deps?: {
@@ -1060,6 +1091,10 @@ const handleSkill = async (args: string[]) => {
   console.log(lines.join("\n"));
 };
 
+/**
+ * Execute the Safescript CLI with the given argument list (defaults to
+ * `process.argv.slice(2)`).
+ */
 export const main = async (
   rawArgs: readonly string[] = process.argv.slice(2),
 ): Promise<void> => {

@@ -1,5 +1,13 @@
 import { assertEquals, assertMatch } from "@std/assert";
-import { builtinUnaryFields, parse, tokenize } from "../mod.ts";
+import {
+  builtinRegistry,
+  builtinUnaryFields,
+  computeSignature,
+  hostOp,
+  type OpEntry,
+  parse,
+  tokenize,
+} from "../mod.ts";
 import {
   encodeBase64Url,
   MAX_HANDOFF_CODE_CHARS,
@@ -62,4 +70,64 @@ Deno.test("SAFEAPP_HANDOFF_URL omits #code hash when payload exceeds max chars",
   const oversized = "a".repeat(MAX_HANDOFF_CODE_CHARS);
   const url = SAFEAPP_HANDOFF_URL("blog", "oversized-post", oversized, "crm");
   assertEquals(url, SAFEAPP_URL("blog", "oversized-post"));
+});
+
+Deno.test("Playground secret-leak preset uses readSecret so both Playground and SafeApp block leak", async () => {
+  const playgroundSource = await Deno.readTextFile(
+    new URL("../site/src/components/playground.tsx", import.meta.url),
+  );
+  const match = playgroundSource.match(
+    /id:\s*"secret-leak"[\s\S]*?code:\s*`([\s\S]*?)`,\s*inputJson:/,
+  );
+  assertEquals(Boolean(match?.[1]), true);
+  const presetCode = match![1].replace(/\\`/g, "`").replace(/\\\$\{/g, "${");
+
+  const readSecretEntry: OpEntry = {
+    staticFields: new Set(["name"]),
+    unaryField: "name",
+    create: (params) => {
+      const name = String(params.name);
+      return hostOp({
+        emits: [`secret:${name}`],
+        run: () => Promise.resolve(`demo_${name.toLowerCase()}`),
+      }).create({});
+    },
+  };
+  const registry = new Map<string, OpEntry>([
+    ...builtinRegistry,
+    ["readSecret", readSecretEntry],
+  ]);
+  const unaryFields = new Map<string, string>([
+    ...builtinUnaryFields,
+    ["readSecret", "name"],
+  ]);
+
+  const leakySig = computeSignature(
+    parse(tokenize(presetCode), unaryFields),
+    "notifyOrder",
+    registry,
+  );
+  assertEquals(
+    leakySig.dataFlow.get("host:hooks.slack.com")?.has("secret:SLACK_KEY"),
+    true,
+  );
+  assertEquals(
+    leakySig.dataFlow.get("host:api.example.com")?.has("secret:SLACK_KEY"),
+    true,
+  );
+
+  const fixedCode = presetCode.replace(", leakedKey: slackKey", "");
+  const fixedSig = computeSignature(
+    parse(tokenize(fixedCode), unaryFields),
+    "notifyOrder",
+    registry,
+  );
+  assertEquals(
+    fixedSig.dataFlow.get("host:hooks.slack.com")?.has("secret:SLACK_KEY"),
+    true,
+  );
+  assertEquals(
+    fixedSig.dataFlow.get("host:api.example.com")?.has("secret:SLACK_KEY"),
+    false,
+  );
 });

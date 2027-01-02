@@ -928,16 +928,35 @@ export const stringRegex = syncOp({
     pattern: z.string(),
     flags: z.string().optional(),
   }),
-  output: z.object({ match: z.boolean(), groups: z.array(z.string()) }),
+  output: z.object({
+    match: z.boolean(),
+    groups: z.array(z.string()),
+    matches: z.array(z.string()).optional(),
+  }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
   run: ({ text, pattern, flags }) => {
     validateSafeRegex(pattern, text);
-    const safeFlags = sanitizeRegexFlags(flags, false);
-    const match = new RegExp(pattern, safeFlags).exec(text);
-    return match
-      ? { match: true, groups: [...match].slice(1).map((g) => g ?? "") }
-      : { match: false, groups: [] };
+    const hasGlobal = typeof flags === "string" && flags.includes("g");
+    const safeFlags = hasGlobal
+      ? sanitizeRegexFlags(flags, true)
+      : sanitizeRegexFlags(flags, false);
+    const singleFlags = safeFlags.replace(/g/g, "");
+    const match = new RegExp(pattern, singleFlags).exec(text);
+    const groups = match ? [...match].slice(1).map((g) => g ?? "") : [];
+    if (hasGlobal) {
+      const matches: string[] = [];
+      for (const m of text.matchAll(new RegExp(pattern, safeFlags))) {
+        matches.push(m[0]);
+        if (matches.length > MAX_ARRAY_LENGTH) {
+          throw new Error(
+            `stringRegex matches exceed maximum array length (${MAX_ARRAY_LENGTH})`,
+          );
+        }
+      }
+      return { match: matches.length > 0, groups, matches };
+    }
+    return match ? { match: true, groups } : { match: false, groups: [] };
   },
 });
 

@@ -281,7 +281,8 @@ accept `op(val)`, and ops marked **(pos)** accept positional args.
   `stringReplace({ haystack, needle, replacement, all: true })` →
   `{ result: string, count: number }`.
 - `stringRegex` **(pos `text, pattern, flags?`)**:
-  `stringRegex(str, "id=(\\d+)", "i")` → `{ match: boolean, groups: string[] }`.
+  `stringRegex(str, "id=(\\d+)", "i")` → `{ match: boolean, groups: string[] }`
+  (passing `"g"` in `flags` also includes `matches: string[]` with all matches).
 - `stringRegexReplace` **(pos `text, pattern, replacement, flags?`)**:
   `stringRegexReplace(str, "[^a-z0-9]", "_")` → `{ result: string }`
   (ReDoS-guarded; `flags` defaults to `"g"`).

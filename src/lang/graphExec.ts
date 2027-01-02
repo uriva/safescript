@@ -1167,10 +1167,21 @@ const executeDagInternal = (
     const name = param.name;
     const hasNamed = Object.hasOwn(args, name);
     const hasPos = Object.hasOwn(args, `__arg${i}`);
+    const isDestructuredSingleObj =
+      dag.params.length === 1 &&
+      name === "dparam0" &&
+      !hasNamed &&
+      !hasPos &&
+      typeof args === "object" &&
+      args !== null &&
+      !Array.isArray(args) &&
+      Object.keys(args).length > 0;
     const rawVal = hasNamed && args[name] !== undefined
       ? args[name]
       : hasPos && args[`__arg${i}`] !== undefined
       ? args[`__arg${i}`]
+      : isDestructuredSingleObj
+      ? args
       : undefined;
     const resolvedVal = rawVal !== undefined
       ? rawVal

@@ -410,11 +410,16 @@ def _py_regex_flags(flags: str) -> int:
 async def _op_string_regex(args: dict) -> dict:
     _validate_regex(args["pattern"], args["text"])
     flags = args.get("flags", "")
-    if not _re.fullmatch(r"[ims]*", flags):
+    if not _re.fullmatch(r"[gims]*", flags):
         raise ValueError(f"Unsupported regex flags '{flags}'")
-    m = _re.search(args["pattern"], args["text"], _py_regex_flags(flags))
+    py_flags = _py_regex_flags(flags)
+    m = _re.search(args["pattern"], args["text"], py_flags)
+    groups = [g if g is not None else "" for g in m.groups()] if m else []
+    if "g" in flags:
+        matches = [item.group(0) for item in _re.finditer(args["pattern"], args["text"], py_flags)]
+        return {"match": _builtins.len(matches) > 0, "groups": groups, "matches": matches}
     if m:
-        return {"match": True, "groups": [g if g is not None else "" for g in m.groups()]}
+        return {"match": True, "groups": groups}
     return {"match": False, "groups": []}
 
 

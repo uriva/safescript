@@ -4059,3 +4059,37 @@ Deno.test("pipe() beta-reduces combinator stages and transpiles regexReplace wit
     ["alice@example.com", "bob@test.io"],
   );
 });
+
+Deno.test("single destructured-object param accepts top-level named args and stringRegex supports 'g' flag", async () => {
+  const prog = parseSource(`
+    handle = ({ params, body, user }) => {
+      found = stringRegex({ text: body.text, pattern: "@[a-z]+", flags: "gi" })
+      return { id: params.id, actor: user.email, matched: found.match, matches: found.matches }
+    }
+  `);
+  const args = {
+    params: { id: "42" },
+    body: { text: "Hi @Alice and @bob!" },
+    user: { email: "owner@example.com" },
+  };
+  const ctx = { fetch: globalThis.fetch };
+  const expected = {
+    id: "42",
+    actor: "owner@example.com",
+    matched: true,
+    matches: ["@Alice", "@bob"],
+  };
+  assertEquals(await interpret(prog, "handle", args, ctx), expected);
+
+  const jsCode = toTypescript(prog, {
+    functionName: "handle",
+    stripTypes: true,
+    treeShakeOps: true,
+  });
+  const mod = await import(
+    `data:text/javascript;charset=utf-8,${
+      encodeURIComponent(jsCode + "\nexport { handle };")
+    }`
+  );
+  assertEquals(await mod.handle(args, ctx), expected);
+});

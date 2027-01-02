@@ -1872,3 +1872,49 @@ Deno.test("[AUDIT-3] resolveImports propagates complexity & step budgets across 
   assertEquals(httpTopSig.hosts, new Set(["api.example.com"]));
   assertEquals(httpTopSig.effects, new Set());
 });
+
+Deno.test("[AUDIT-4] host-wrapped builtin syncOp run() guards are never bypassed", async () => {
+  const wrappedRegistry = new Map(builtinRegistry);
+  const origSplit = builtinRegistry.get("split")!;
+  wrappedRegistry.set("split", {
+    ...origSplit,
+    create: (params) => {
+      const baseOp = origSplit.create(params);
+      return {
+        ...baseOp,
+        run: async (inp: Record<string, unknown>) => {
+          if (String(inp.text ?? "").includes("SECRET_HANDLE")) {
+            throw new Error("Opaque secret handle cannot be inspected");
+          }
+          return await baseOp.run(inp);
+        },
+      };
+    },
+  });
+  const prog = parseProg(`
+    main = (s: string) => split({ text: s, delimiter: "" }).parts
+  `);
+  await assertRejects(
+    () =>
+      interpret(
+        prog,
+        "main",
+        { s: "SECRET_HANDLE_123" },
+        { fetch: globalThis.fetch },
+        wrappedRegistry,
+      ),
+    Error,
+    "Opaque secret handle cannot be inspected",
+  );
+  // Non-secret input still works through the wrapper
+  assertEquals(
+    await interpret(
+      prog,
+      "main",
+      { s: "ab" },
+      { fetch: globalThis.fetch },
+      wrappedRegistry,
+    ),
+    ["a", "b"],
+  );
+});

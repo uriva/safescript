@@ -9,6 +9,7 @@
 // HTTP, DB, crypto.subtle) actually returns a Promise.
 
 import { runWithContext } from "../context.ts";
+import { syncRunMap } from "../op.ts";
 import { MAX_ARRAY_LENGTH, MAX_STRING_LENGTH } from "../ops/pure.ts";
 import type { ExecutionContext } from "../types.ts";
 import {
@@ -673,8 +674,9 @@ const invokeRegistryOp = (
       : entry.runWithExec(dynamicParams, execCtx);
   }
   const dagOp = entry.create(resolvedStaticParams);
-  if (dagOp.runSync) {
-    return dagOp.runSync(dynamicParams);
+  const syncFn = syncRunMap.get(dagOp.run);
+  if (syncFn) {
+    return syncFn(dynamicParams);
   }
   return exec.ctx
     ? runWithContext(exec.ctx, () => Promise.resolve(dagOp.run(dynamicParams)))

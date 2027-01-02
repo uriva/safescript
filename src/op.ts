@@ -31,6 +31,15 @@ export const op = <
   run,
 });
 
+// Maps an unmodified syncOp's `run` function to its synchronous implementation.
+// Keying by the exact `run` function reference ensures that if a host wraps
+// `{ ...dagOp, run: guardedRun }`, graphExec never bypasses the custom wrapper.
+// deno-lint-ignore no-explicit-any
+export const syncRunMap = new WeakMap<
+  (...args: any[]) => any,
+  (input: any) => any
+>();
+
 export const syncOp = <
   I extends z.ZodObject<z.ZodRawShape>,
   O extends z.ZodType,
@@ -52,17 +61,20 @@ export const syncOp = <
   hosts?: readonly string[];
   emits?: readonly string[];
   emitsShape?: LabelShape;
-}): DagOp<I, O> => ({
-  _tag: "dag-op",
-  inputSchema: input,
-  outputSchema: output,
-  manifest: makeManifest(tags, resources, hosts, emits, emitsShape),
-  run: (inp) => {
+}): DagOp<I, O> => {
+  const asyncRun = (inp: z.infer<I>): Promise<z.infer<O>> => {
     try {
       return Promise.resolve(run(inp));
     } catch (err) {
       return Promise.reject(err);
     }
-  },
-  runSync: run,
-});
+  };
+  syncRunMap.set(asyncRun, run);
+  return {
+    _tag: "dag-op",
+    inputSchema: input,
+    outputSchema: output,
+    manifest: makeManifest(tags, resources, hosts, emits, emitsShape),
+    run: asyncRun,
+  };
+};

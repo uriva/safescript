@@ -56,7 +56,6 @@ export type DagOp<
   readonly outputSchema: O;
   readonly manifest: Manifest;
   readonly run: (input: z.infer<I>) => Promise<z.infer<O>>;
-  readonly runSync?: (input: z.infer<I>) => z.infer<O>;
 };
 
 export type ExecutionContext = {

@@ -80,4 +80,5 @@ export const getContext = (): ExecutionContext => {
 export const runWithContext = <T>(
   ctx: ExecutionContext,
   fn: () => Promise<T>,
-): Promise<T> => runnerBox.current.run(ctx, fn);
+): Promise<T> =>
+  runnerBox.current.get() === ctx ? fn() : runnerBox.current.run(ctx, fn);

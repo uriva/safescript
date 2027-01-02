@@ -21,7 +21,8 @@ export const MAX_CALL_DEPTH = 64;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 
-type NodeCache = Map<NodeId, unknown>;
+const UNSET = Symbol("unset");
+type NodeCache = unknown[];
 type Env = Map<string, unknown>;
 
 export type ExecOptions = {
@@ -57,12 +58,16 @@ const defineSafeProp = (
   if (key === "then" && typeof value === "function") {
     throw new Error("Function-valued 'then' property (thenable) is forbidden");
   }
-  Object.defineProperty(target, key, {
-    value,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  });
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  } else {
+    target[key] = value;
+  }
 };
 
 const assertNotThenable = (value: unknown): void => {
@@ -95,11 +100,12 @@ const evalNode = async (
     }
     return env.get(node.name);
   }
-  if (cache.has(id)) return cache.get(id);
+  const cached = cache[id];
+  if (cached !== UNSET) return cached;
   tickStep(exec);
   const result = await computeNode(node, dag, cache, env, registry, exec);
   assertNotThenable(result);
-  cache.set(id, result);
+  cache[id] = result;
   return result;
 };
 
@@ -691,7 +697,7 @@ const executeDagInternal = async (
     );
   }
   tickStep(exec);
-  const cache: NodeCache = new Map();
+  const cache: NodeCache = new Array(dag.nodes.length).fill(UNSET);
   const env: Env = new Map();
   for (let i = 0; i < dag.params.length; i++) {
     const param = dag.params[i];
@@ -713,7 +719,7 @@ const executeDagInternal = async (
         throw new Error(`Missing argument: '${name}'`);
       })();
     assertNotThenable(resolvedVal);
-    cache.set(i, resolvedVal);
+    cache[i] = resolvedVal;
   }
   await runEffects(dag.effects, dag, cache, env, registry, exec);
   return evalNode(dag.output, dag, cache, env, registry, exec);

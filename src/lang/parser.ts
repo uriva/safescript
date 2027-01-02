@@ -96,7 +96,7 @@ export const validateUserIdentifier = (
   const at = loc ? ` at ${loc.line}:${loc.col}` : "";
   if (
     allowCompilerInternal &&
-    (name === "__ret" || /^__lambda_\d+$/.test(name) ||
+    (name === "__ret" || name === "__returned" || /^__lambda_\d+$/.test(name) ||
       /^__void_\d+$/.test(name))
   ) {
     return;
@@ -2589,14 +2589,41 @@ const alwaysReturns = (stmts: readonly Statement[]): boolean => {
   return false;
 };
 
+const needsReturnedFlag = (stmts: readonly Statement[]): boolean => {
+  for (let i = 0; i < stmts.length; i++) {
+    const stmt = stmts[i];
+    if (stmt.kind === "if_else") {
+      const remaining = stmts.length - 1 - i;
+      const thenHas = hasReturnInBlock(stmt.then);
+      const elseHas = stmt.else !== null && hasReturnInBlock(stmt.else);
+      if ((thenHas || elseHas) && remaining > 0) {
+        const thenAlways = alwaysReturns(stmt.then);
+        const elseAlways = stmt.else !== null && alwaysReturns(stmt.else);
+        if (!thenAlways && !elseAlways) return true;
+      }
+      if (needsReturnedFlag(stmt.then)) return true;
+      if (stmt.else && needsReturnedFlag(stmt.else)) return true;
+    }
+  }
+  return false;
+};
+
 const transformStatements = (
   stmts: readonly Statement[],
   returnVar: string,
+  returnedFlag: string | null,
 ): Statement[] => {
   const result: Statement[] = [];
   for (let i = 0; i < stmts.length; i++) {
     const stmt = stmts[i];
     if (stmt.kind === "return") {
+      if (returnedFlag !== null) {
+        result.push({
+          kind: "assignment",
+          name: returnedFlag,
+          value: { kind: "boolean", value: true },
+        });
+      }
       result.push({ kind: "assignment", name: returnVar, value: stmt.value });
       break;
     }
@@ -2605,15 +2632,57 @@ const transformStatements = (
       const branchHasReturn = hasReturnInBlock(stmt.then) ||
         (stmt.else !== null && hasReturnInBlock(stmt.else));
       if (branchHasReturn && remaining.length > 0) {
-        const combinedThen = alwaysReturns(stmt.then)
+        const thenAlways = alwaysReturns(stmt.then);
+        const origElse = stmt.else ?? [];
+        const elseAlways = alwaysReturns(origElse);
+        // When neither branch unconditionally returns, duplicating `remaining`
+        // into both branches causes O(2^k) AST blowup across sequential
+        // optional guards. Guard `remaining` with `!__returned` instead (O(N)).
+        if (!thenAlways && !elseAlways && returnedFlag !== null) {
+          const transformedThen = transformStatements(
+            stmt.then,
+            returnVar,
+            returnedFlag,
+          );
+          const transformedElse = stmt.else
+            ? transformStatements(stmt.else, returnVar, returnedFlag)
+            : null;
+          result.push({
+            kind: "if_else",
+            condition: stmt.condition,
+            then: transformedThen,
+            else: transformedElse && transformedElse.length > 0
+              ? transformedElse
+              : null,
+          });
+          result.push({
+            kind: "if_else",
+            condition: {
+              kind: "unary_op",
+              op: "!",
+              operand: { kind: "reference", name: returnedFlag },
+            },
+            then: transformStatements(remaining, returnVar, returnedFlag),
+            else: null,
+          });
+          break;
+        }
+        const combinedThen = thenAlways
           ? stmt.then
           : [...stmt.then, ...remaining];
-        const origElse = stmt.else ?? [];
-        const combinedElse = alwaysReturns(origElse)
+        const combinedElse = elseAlways
           ? origElse
           : [...origElse, ...remaining];
-        const transformedThen = transformStatements(combinedThen, returnVar);
-        const transformedElse = transformStatements(combinedElse, returnVar);
+        const transformedThen = transformStatements(
+          combinedThen,
+          returnVar,
+          returnedFlag,
+        );
+        const transformedElse = transformStatements(
+          combinedElse,
+          returnVar,
+          returnedFlag,
+        );
         result.push({
           kind: "if_else",
           condition: stmt.condition,
@@ -2622,9 +2691,13 @@ const transformStatements = (
         });
         break;
       }
-      const transformedThen = transformStatements(stmt.then, returnVar);
+      const transformedThen = transformStatements(
+        stmt.then,
+        returnVar,
+        returnedFlag,
+      );
       const transformedElse = stmt.else
-        ? transformStatements(stmt.else, returnVar)
+        ? transformStatements(stmt.else, returnVar, returnedFlag)
         : null;
       result.push({
         kind: "if_else",
@@ -2662,10 +2735,18 @@ const normalizeReturns = (
   }
 
   const returnVar = "__ret";
-  const transformed = transformStatements(rawStmts, returnVar);
+  const returnedFlag = needsReturnedFlag(rawStmts) ? "__returned" : null;
+  const initFlag: Statement[] = returnedFlag !== null
+    ? [{
+      kind: "assignment",
+      name: returnedFlag,
+      value: { kind: "boolean", value: false },
+    }]
+    : [];
+  const transformed = transformStatements(rawStmts, returnVar, returnedFlag);
   const retVal: Value = { kind: "reference", name: returnVar };
   const returnStmt: Statement = { kind: "return", value: retVal };
-  const body: readonly Statement[] = [...transformed, returnStmt];
+  const body: readonly Statement[] = [...initFlag, ...transformed, returnStmt];
   return {
     body,
     returnValue: retVal,

@@ -21,6 +21,50 @@ export type InterpretOptions = {
   readonly depth?: number;
 };
 
+type CompiledProgram = {
+  readonly fnCount: number;
+  readonly importCount: number;
+  readonly fns: FnMap;
+  readonly validatedFns: Set<string>;
+  readonly buildCache: Map<string, Dag>;
+  readonly noReps: Map<string, string>;
+  readonly lookup: (name: string) => Dag | undefined;
+};
+
+const compiledProgramCache = new WeakMap<Program, CompiledProgram>();
+
+const getCompiledProgram = (program: Program): CompiledProgram => {
+  const existing = compiledProgramCache.get(program);
+  if (
+    existing &&
+    existing.fnCount === program.functions.length &&
+    existing.importCount === program.imports.length
+  ) {
+    return existing;
+  }
+  const fns: FnMap = new Map(program.functions.map((f) => [f.name, f]));
+  const buildCache = new Map<string, Dag>();
+  const noReps = new Map<string, string>();
+  const lookup = (name: string): Dag | undefined => {
+    const cached = buildCache.get(`${name}|`);
+    if (cached) return cached;
+    const fn = fns.get(name);
+    if (!fn) return undefined;
+    return buildDag(fn, fns, noReps, buildCache);
+  };
+  const compiled: CompiledProgram = {
+    fnCount: program.functions.length,
+    importCount: program.imports.length,
+    fns,
+    validatedFns: new Set(),
+    buildCache,
+    noReps,
+    lookup,
+  };
+  compiledProgramCache.set(program, compiled);
+  return compiled;
+};
+
 export const interpret = (
   program: Program,
   functionName: string,
@@ -33,14 +77,17 @@ export const interpret = (
   const resolvedOptions = typeof sourcePathOrOptions === "object"
     ? sourcePathOrOptions
     : options;
-  const entry = program.functions.find((f) => f.name === functionName);
+  const compiled = getCompiledProgram(program);
+  const entry = compiled.fns.get(functionName);
   if (!entry) throw new Error(`Function '${functionName}' not found`);
-  validateProgramSemantics(program, [entry]);
+  if (!compiled.validatedFns.has(functionName)) {
+    validateProgramSemantics(program, [entry]);
+    compiled.validatedFns.add(functionName);
+  }
 
   for (const imp of program.imports) {
     for (const name of imp.names) {
-      const inFunctions = program.functions.some((f) => f.name === name);
-      if (!inFunctions && !registry.has(name)) {
+      if (!compiled.fns.has(name) && !registry.has(name)) {
         throw new Error(
           `Unresolved import '${name}' from "${imp.source}" — resolve imports explicitly via resolveImports() before calling interpret()`,
         );
@@ -48,21 +95,13 @@ export const interpret = (
     }
   }
 
-  const fns: FnMap = new Map(program.functions.map((f) => [f.name, f]));
-  const buildCache = new Map<string, Dag>();
-  const noReps = new Map<string, string>();
-  const entryDag = buildDag(entry, fns, noReps, buildCache);
-
-  const lookup = (name: string): Dag | undefined => {
-    const fn = fns.get(name);
-    if (!fn) return undefined;
-    return buildDag(fn, fns, noReps, buildCache);
-  };
+  const entryDag = compiled.buildCache.get(`${functionName}|`) ??
+    buildDag(entry, compiled.fns, compiled.noReps, compiled.buildCache);
 
   return runWithContext(ctx, () =>
     executeDag(entryDag, args, registry, {
       ctx,
-      composeLookup: lookup,
+      composeLookup: compiled.lookup,
       steps: resolvedOptions?.steps,
       depth: resolvedOptions?.depth,
       maxSteps: resolvedOptions?.maxSteps,

@@ -3850,3 +3850,51 @@ Deno.test("parse - === and !== give actionable hints and cite https://safescript
     false,
   );
 });
+
+Deno.test("parse & interpret - sequential partial-return guards stay O(N) without exponential AST blowup", async () => {
+  const guards = Array.from({ length: 16 }, (_, i) =>
+    `if flag == ${i} || flag == 99 {\n` +
+    `  if bad == ${i} { return { ok: false, step: ${i} } }\n` +
+    `  acc = acc + 1\n` +
+    `}`
+  ).join("\n");
+  const src = `
+    check = (flag: number, bad: number) => {
+      acc = 0
+      ${guards}
+      return { ok: true, acc }
+    }
+  `;
+  const t0 = performance.now();
+  const prog = parseSource(src);
+  const parseMs = performance.now() - t0;
+
+  // Count AST nodes: O(N) should stay well under 2,000 (O(2^16) would explode past millions)
+  let nodes = 0;
+  const count = (x: unknown): void => {
+    if (!x || typeof x !== "object") return;
+    nodes++;
+    for (const v of Array.isArray(x) ? x : Object.values(x)) count(v);
+  };
+  count(prog.functions[0]);
+  assertEquals(nodes < 2000, true, `Expected linear AST (<2000 nodes), got ${nodes}`);
+  assertEquals(parseMs < 500, true, `Expected fast parse, got ${parseMs}ms`);
+
+  const ctx: ExecutionContext = { fetch: globalThis.fetch };
+  assertEquals(await interpret(prog, "check", { flag: 99, bad: 5 }, ctx), {
+    ok: false,
+    step: 5,
+  });
+  assertEquals(await interpret(prog, "check", { flag: 99, bad: -1 }, ctx), {
+    ok: true,
+    acc: 16,
+  });
+  assertEquals(await interpret(prog, "check", { flag: 3, bad: 3 }, ctx), {
+    ok: false,
+    step: 3,
+  });
+  assertEquals(await interpret(prog, "check", { flag: 3, bad: 4 }, ctx), {
+    ok: true,
+    acc: 1,
+  });
+});

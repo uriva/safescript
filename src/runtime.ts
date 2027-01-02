@@ -578,9 +578,58 @@ export const createHttpHandler = <
   readonly extraPolicies?: readonly RuntimePolicy[];
   readonly secretHostAllowlist?: Readonly<Record<string, readonly string[]>>;
 }): HttpHandler => {
-  type CompiledRoute = HttpRoute<AuthMeta> & { readonly pattern: URLPattern };
-  const routeCache: { compiled: readonly CompiledRoute[] | null } = {
+  type RouteMatcher = (pathname: string) => Record<string, string> | null;
+  type CompiledRoute = HttpRoute<AuthMeta> & { readonly match: RouteMatcher };
+
+  const compilePathMatcher = (path: string): RouteMatcher => {
+    if (/[()*?+[\]\\]/.test(path)) {
+      const pattern = new URLPattern({ pathname: path });
+      return (pathname: string) => {
+        const m = pattern.exec({ pathname });
+        if (!m) return null;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(m.pathname.groups)) {
+          if (v !== undefined) out[k] = decodeURIComponent(v);
+        }
+        return out;
+      };
+    }
+    const segs = path.split("/");
+    const hasParams = segs.some((s) => s.startsWith(":"));
+    if (!hasParams) {
+      return (pathname: string) => (pathname === path ? {} : null);
+    }
+    const paramIndices: Array<readonly [number, string]> = [];
+    const literalChecks: Array<readonly [number, string]> = [];
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.startsWith(":")) paramIndices.push([i, s.slice(1)]);
+      else literalChecks.push([i, s]);
+    }
+    const segLen = segs.length;
+    return (pathname: string) => {
+      const parts = pathname.split("/");
+      if (parts.length !== segLen) return null;
+      for (let i = 0; i < literalChecks.length; i++) {
+        const [idx, expected] = literalChecks[i];
+        if (parts[idx] !== expected) return null;
+      }
+      const out: Record<string, string> = {};
+      for (let i = 0; i < paramIndices.length; i++) {
+        const [idx, name] = paramIndices[i];
+        const raw = parts[idx];
+        out[name] = raw.includes("%") ? decodeURIComponent(raw) : raw;
+      }
+      return out;
+    };
+  };
+
+  const routeCache: {
+    compiled: readonly CompiledRoute[] | null;
+    byMethod: Map<string, readonly CompiledRoute[]> | null;
+  } = {
     compiled: null,
+    byMethod: null,
   };
 
   const getCompiledRoutes = async (): Promise<readonly CompiledRoute[]> => {
@@ -593,11 +642,22 @@ export const createHttpHandler = <
           {},
         )
         : []);
-    routeCache.compiled = rawRoutes.map((r) => ({
+    const compiled = rawRoutes.map((r) => ({
       ...r,
-      pattern: new URLPattern({ pathname: r.path }),
+      match: compilePathMatcher(r.path),
     }));
-    return routeCache.compiled;
+    const byMethod = new Map<string, CompiledRoute[]>();
+    for (const r of compiled) {
+      let list = byMethod.get(r.method);
+      if (!list) {
+        list = [];
+        byMethod.set(r.method, list);
+      }
+      list.push(r);
+    }
+    routeCache.compiled = compiled;
+    routeCache.byMethod = byMethod;
+    return compiled;
   };
 
   const runAuth = async (req: {
@@ -646,21 +706,16 @@ export const createHttpHandler = <
       );
     }
 
-    const compiled = await getCompiledRoutes();
-    for (const r of compiled) {
-      if (r.method !== req.method) continue;
-      const match = r.pattern.exec(url);
-      if (!match) continue;
+    await getCompiledRoutes();
+    const methodRoutes = routeCache.byMethod?.get(req.method) ?? [];
+    for (const r of methodRoutes) {
+      const params = r.match(url.pathname);
+      if (!params) continue;
 
-      const params = Object.fromEntries(
-        Object.entries(match.pathname.groups)
-          .filter(([, v]) => v !== undefined)
-          .map(([k, v]) => [k, decodeURIComponent(v!)]),
-      );
-      const query = Object.fromEntries(url.searchParams.entries());
-      const headers = Object.fromEntries(
-        [...req.headers.entries()].map(([k, v]) => [k.toLowerCase(), v]),
-      );
+      const query: Record<string, string> = {};
+      for (const [k, v] of url.searchParams) query[k] = v;
+      const headers: Record<string, string> = {};
+      for (const [k, v] of req.headers) headers[k.toLowerCase()] = v;
 
       const authRes: HttpAuthOutcome<AuthMeta> =
         r.auth && r.auth !== "none"

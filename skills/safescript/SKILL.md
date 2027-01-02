@@ -39,4 +39,4 @@ AI agents can deploy live Safescript mini apps, dashboards, CRMs, and webhooks i
 
 Load `references/safescript-language-reference.md` (also mirrored at `https://safescript.cc/llms.txt`) before writing or analyzing any Safescript code:
 
-- `references/safescript-language-reference.md`: Complete Safescript syntax, JS/TS differences (use `==`/`!=`, no `const`/`let`, no loops), and built-in operations reference (including hybrid post-quantum crypto: `X25519 + ML-KEM-768` KEM and `Ed25519 + ML-DSA-65` signing).
+- `references/safescript-language-reference.md`: Complete Safescript syntax, JS/TS differences (use `==`/`!=`, no `const`/`let`, no loops), idiomatic `pipe()` point-free pipelines & nested/rest destructuring, and built-in operations reference (including hybrid post-quantum crypto: `X25519 + ML-KEM-768` KEM and `Ed25519 + ML-DSA-65` signing).

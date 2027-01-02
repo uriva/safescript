@@ -429,13 +429,41 @@ const parseDestructureBindings = (
         idx++;
         continue;
       }
-      const elemTok = expectIdent(s);
-      if (elemTok.value !== "_") {
-        bind(elemTok, {
-          kind: "index_access",
-          base,
-          index: { kind: "number", value: idx },
-        });
+      if (peek(s).kind === "...") {
+        const dotsTok = advance(s);
+        const restTok = expectIdent(s);
+        if (restTok.value !== "_") {
+          bind(restTok, {
+            kind: "call",
+            op: "stringSlice",
+            args: [
+              { key: "array", value: base },
+              { key: "start", value: { kind: "number", value: idx } },
+            ],
+          });
+        }
+        if (peek(s).kind === ",") advance(s);
+        if (peek(s).kind !== "]") {
+          throw new Error(
+            `Rest element '...${restTok.value}' must be last in array destructuring at ${dotsTok.line}:${dotsTok.col}`,
+          );
+        }
+        break;
+      }
+      const elemExpr: Value = {
+        kind: "index_access",
+        base,
+        index: { kind: "number", value: idx },
+      };
+      if (peek(s).kind === "[" || peek(s).kind === "{") {
+        const nested = parseDestructureBindings(s, elemExpr, checkAssignGuards);
+        stmts.push(...nested.stmts);
+        names.push(...nested.names);
+      } else {
+        const elemTok = expectIdent(s);
+        if (elemTok.value !== "_") {
+          bind(elemTok, elemExpr);
+        }
       }
       idx++;
       if (peek(s).kind === ",") {
@@ -454,13 +482,21 @@ const parseDestructureBindings = (
     const field = keyTok.kind === "string"
       ? advance(s).value
       : expectFieldName(s);
-    let bindTok = keyTok;
+    const propExpr: Value = { kind: "dot_access", base, field };
     if (peek(s).kind === ":") {
       advance(s);
-      bindTok = expectIdent(s);
-    }
-    if (bindTok.value !== "_") {
-      bind(bindTok, { kind: "dot_access", base, field });
+      if (peek(s).kind === "[" || peek(s).kind === "{") {
+        const nested = parseDestructureBindings(s, propExpr, checkAssignGuards);
+        stmts.push(...nested.stmts);
+        names.push(...nested.names);
+      } else {
+        const bindTok = expectIdent(s);
+        if (bindTok.value !== "_") {
+          bind(bindTok, propExpr);
+        }
+      }
+    } else if (keyTok.value !== "_") {
+      bind(keyTok, propExpr);
     }
     if (peek(s).kind === ",") {
       advance(s);
@@ -1485,6 +1521,338 @@ const parseLambda = (s: ParserState): Value => {
   return { kind: "reference", name: lambdaName };
 };
 
+const POINT_FREE_UNARY_COMBINATORS = new Set([
+  "identity",
+  "not",
+  "isString",
+  "isNumber",
+  "isBoolean",
+  "isArray",
+  "isObject",
+  "isNull",
+  "head",
+  "first",
+  "tail",
+  "last",
+  "toLowerCase",
+  "lower",
+  "toUpperCase",
+  "upper",
+]);
+
+const POINT_FREE_CALL_COMBINATORS = new Set([
+  "ternary",
+  "replace",
+  "replaceAll",
+  "regexReplace",
+  "includes",
+  "startsWith",
+  "endsWith",
+  "prop",
+  "at",
+  "equals",
+  "eq",
+  "defaultTo",
+]);
+
+const buildUnaryCombinatorExpr = (name: string, arg: Value): Value | null => {
+  switch (name) {
+    case "identity":
+      return arg;
+    case "not":
+      return { kind: "unary_op", op: "!", operand: arg };
+    case "isString":
+    case "isNumber":
+    case "isBoolean":
+    case "isArray":
+    case "isObject": {
+      const targetType = name.slice(2).toLowerCase();
+      return {
+        kind: "binary_op",
+        op: "==",
+        left: { kind: "call", op: "typeOf", args: [{ key: "value", value: arg }] },
+        right: { kind: "string", value: targetType },
+      };
+    }
+    case "isNull":
+      return { kind: "binary_op", op: "==", left: arg, right: { kind: "null" } };
+    case "head":
+    case "first":
+      return { kind: "index_access", base: arg, index: { kind: "number", value: 0 } };
+    case "tail":
+      return {
+        kind: "call",
+        op: "stringSlice",
+        args: [
+          { key: "array", value: arg },
+          { key: "start", value: { kind: "number", value: 1 } },
+        ],
+      };
+    case "last":
+      return {
+        kind: "index_access",
+        base: arg,
+        index: {
+          kind: "binary_op",
+          op: "-",
+          left: { kind: "dot_access", base: arg, field: "length" },
+          right: { kind: "number", value: 1 },
+        },
+      };
+    case "toLowerCase":
+    case "lower":
+      return {
+        kind: "dot_access",
+        base: { kind: "call", op: "stringLower", args: [{ key: "text", value: arg }] },
+        field: "result",
+      };
+    case "toUpperCase":
+    case "upper":
+      return { kind: "call", op: "stringUpper", args: [{ key: "text", value: arg }] };
+    default:
+      return null;
+  }
+};
+
+const makeSyntheticUnaryLambda = (
+  bodyBuilder: (paramRef: Value) => Value,
+  extraVals: readonly Value[],
+  s: ParserState,
+): Value => {
+  const lambdaName = `__lambda_${s.lambdaCounter++}`;
+  const capSet = new Set<string>();
+  for (const v of extraVals) {
+    if (v.kind === "reference") {
+      const caps = s.lambdaCaptures.get(v.name);
+      if (caps) for (const c of caps) capSet.add(c);
+      if (
+        s.locals.has(v.name) || s.params.has(v.name) ||
+        s.capturedOuterLocals.has(v.name)
+      ) {
+        capSet.add(v.name);
+      }
+    } else {
+      collectFreeLocalRefs(v, s, capSet);
+    }
+  }
+  const capNames = [...capSet];
+  let pName = "x";
+  let n = 0;
+  while (capSet.has(pName)) pName = `x${n++}`;
+  const returnValue = bodyBuilder({ kind: "reference", name: pName });
+  s.lambdas.push({
+    name: lambdaName,
+    params: [
+      { name: pName, type: { kind: "primitive", name: "inferred" } },
+      ...capNames.map((name) => ({
+        name,
+        type: { kind: "primitive" as const, name: "inferred" as const },
+      })),
+    ],
+    body: [],
+    returnValue,
+    returnType: { kind: "primitive", name: "inferred" },
+  });
+  if (capNames.length > 0) {
+    s.lambdaCaptures.set(lambdaName, capNames);
+    if (s.currentCaptures) {
+      for (const c of capNames) {
+        if (!s.locals.has(c) && s.capturedOuterLocals.has(c)) {
+          s.currentCaptures.add(c);
+        }
+      }
+    }
+  }
+  return maybeInvokeSyntheticLambda({ kind: "reference", name: lambdaName }, s);
+};
+
+const parsePointFreeCombinatorCall = (
+  name: string,
+  tok: Token,
+  s: ParserState,
+): Value => {
+  if (name === "ternary") {
+    expect(s, "(");
+    const parseStageOrVal = (): { value: Value; callable: boolean } => {
+      const stTok = peek(s);
+      const arrowHint = isArrowFunctionStart(s);
+      const callHint =
+        stTok.kind === "map" || stTok.kind === "filter" || stTok.kind === "reduce" ||
+        (isIdentLike(stTok.kind) &&
+          (stTok.value === "pipe" || stTok.value === "some" ||
+            stTok.value === "every" || stTok.value === "find" ||
+            stTok.value === "flatMap" || stTok.value === "sortBy" ||
+            POINT_FREE_CALL_COMBINATORS.has(stTok.value) ||
+            stTok.value === "split" || stTok.value === "join" ||
+            stTok.value === "slice"));
+      const prev = s.allowLambdaCapture;
+      s.allowLambdaCapture = true;
+      const value = parseExpr(s);
+      s.allowLambdaCapture = prev;
+      const syntheticHint = arrowHint ||
+        (callHint && value.kind === "reference" && /^__lambda_\d+$/.test(value.name));
+      return { value, callable: isPipeCallableValue(value, syntheticHint, s) };
+    };
+    const cond = parseStageOrVal();
+    expect(s, ",");
+    const onTrue = parseStageOrVal();
+    expect(s, ",");
+    const onFalse = parseStageOrVal();
+    if (peek(s).kind === ",") advance(s);
+    expect(s, ")");
+    return makeSyntheticUnaryLambda(
+      (x) => ({
+        kind: "ternary",
+        condition: cond.callable
+          ? applyPipeStage(cond.value, x, s, true)
+          : cond.value,
+        then: onTrue.callable
+          ? applyPipeStage(onTrue.value, x, s, true)
+          : onTrue.value,
+        else: onFalse.callable
+          ? applyPipeStage(onFalse.value, x, s, true)
+          : onFalse.value,
+      }),
+      [cond.value, onTrue.value, onFalse.value],
+      s,
+    );
+  }
+  expect(s, "(");
+  const args = parseCallArgsList(s);
+  if (name === "replace" || name === "replaceAll") {
+    if (args.length < 2) {
+      throw new Error(
+        `${name}(needle, replacement) requires 2 arguments at ${tok.line}:${tok.col}`,
+      );
+    }
+    return makeSyntheticUnaryLambda(
+      (x) => ({
+        kind: "dot_access",
+        base: {
+          kind: "call",
+          op: "stringReplace",
+          args: [
+            { key: "haystack", value: x },
+            { key: "needle", value: args[0] },
+            { key: "replacement", value: args[1] },
+            { key: "all", value: { kind: "boolean", value: name === "replaceAll" } },
+          ],
+        },
+        field: "result",
+      }),
+      args,
+      s,
+    );
+  }
+  if (name === "regexReplace") {
+    if (args.length < 2) {
+      throw new Error(
+        `regexReplace(pattern, replacement[, flags]) requires at least 2 arguments at ${tok.line}:${tok.col}`,
+      );
+    }
+    return makeSyntheticUnaryLambda(
+      (x) => ({
+        kind: "dot_access",
+        base: {
+          kind: "call",
+          op: "stringRegexReplace",
+          args: [
+            { key: "text", value: x },
+            { key: "pattern", value: args[0] },
+            { key: "replacement", value: args[1] },
+            ...(args[2] ? [{ key: "flags", value: args[2] }] : []),
+          ],
+        },
+        field: "result",
+      }),
+      args,
+      s,
+    );
+  }
+  if (name === "includes") {
+    if (args.length !== 1) {
+      throw new Error(`includes(needle) requires 1 argument at ${tok.line}:${tok.col}`);
+    }
+    return makeSyntheticUnaryLambda(
+      (x) => ({
+        kind: "dot_access",
+        base: {
+          kind: "call",
+          op: "stringIncludes",
+          args: [
+            { key: "haystack", value: x },
+            { key: "needle", value: args[0] },
+          ],
+        },
+        field: "result",
+      }),
+      args,
+      s,
+    );
+  }
+  if (name === "startsWith" || name === "endsWith") {
+    if (args.length !== 1) {
+      throw new Error(`${name}(str) requires 1 argument at ${tok.line}:${tok.col}`);
+    }
+    const opName = name === "startsWith" ? "stringStartsWith" : "stringEndsWith";
+    const argKey = name === "startsWith" ? "prefix" : "suffix";
+    return makeSyntheticUnaryLambda(
+      (x) => ({
+        kind: "call",
+        op: opName,
+        args: [
+          { key: "text", value: x },
+          { key: argKey, value: args[0] },
+        ],
+      }),
+      args,
+      s,
+    );
+  }
+  if (name === "prop") {
+    if (args.length !== 1) {
+      throw new Error(`prop(key) requires 1 argument at ${tok.line}:${tok.col}`);
+    }
+    return makeSyntheticUnaryLambda(
+      (x) =>
+        args[0].kind === "string"
+          ? { kind: "dot_access", base: x, field: args[0].value }
+          : { kind: "index_access", base: x, index: args[0] },
+      args,
+      s,
+    );
+  }
+  if (name === "at") {
+    if (args.length !== 1) {
+      throw new Error(`at(index) requires 1 argument at ${tok.line}:${tok.col}`);
+    }
+    return makeSyntheticUnaryLambda(
+      (x) => ({ kind: "index_access", base: x, index: args[0] }),
+      args,
+      s,
+    );
+  }
+  if (name === "equals" || name === "eq") {
+    if (args.length !== 1) {
+      throw new Error(`${name}(value) requires 1 argument at ${tok.line}:${tok.col}`);
+    }
+    return makeSyntheticUnaryLambda(
+      (x) => ({ kind: "binary_op", op: "==", left: x, right: args[0] }),
+      args,
+      s,
+    );
+  }
+  // defaultTo
+  if (args.length !== 1) {
+    throw new Error(`defaultTo(fallback) requires 1 argument at ${tok.line}:${tok.col}`);
+  }
+  return makeSyntheticUnaryLambda(
+    (x) => ({ kind: "binary_op", op: "??", left: x, right: args[0] }),
+    args,
+    s,
+  );
+};
+
 const parseHofFnExpr = (
   s: ParserState,
 ): {
@@ -1496,6 +1864,43 @@ const parseHofFnExpr = (
   const fn = parseExpr(s);
   s.allowLambdaCapture = prevAllow;
   if (fn.kind === "reference") {
+    // Allow bare point-free combinators or builtin unary ops inside HOFs
+    // (e.g. map(toLowerCase), filter(isString), map(trim)).
+    if (
+      !s.userFns.has(fn.name) &&
+      !s.locals.has(fn.name) &&
+      !s.params.has(fn.name) &&
+      !/^__lambda_\d+$/.test(fn.name)
+    ) {
+      const comb = buildUnaryCombinatorExpr(fn.name, { kind: "reference", name: "x" });
+      if (comb) {
+        const wrapName = `__lambda_${s.lambdaCounter++}`;
+        s.lambdas.push({
+          name: wrapName,
+          params: [{ name: "x", type: { kind: "primitive", name: "inferred" } }],
+          body: [],
+          returnValue: comb,
+          returnType: { kind: "primitive", name: "inferred" },
+        });
+        return { fn: { kind: "reference", name: wrapName } };
+      }
+      if (s.unaryFields.has(fn.name)) {
+        const wrapName = `__lambda_${s.lambdaCounter++}`;
+        const field = s.unaryFields.get(fn.name)!;
+        s.lambdas.push({
+          name: wrapName,
+          params: [{ name: "x", type: { kind: "primitive", name: "inferred" } }],
+          body: [],
+          returnValue: {
+            kind: "call",
+            op: fn.name,
+            args: [{ key: field, value: { kind: "reference", name: "x" } }],
+          },
+          returnType: { kind: "primitive", name: "inferred" },
+        });
+        return { fn: { kind: "reference", name: wrapName } };
+      }
+    }
     const capNames = s.lambdaCaptures.get(fn.name);
     if (capNames && capNames.length > 0) {
       return {
@@ -1508,6 +1913,672 @@ const parseHofFnExpr = (
     }
   }
   return { fn };
+};
+
+type HofKind =
+  | "map"
+  | "filter"
+  | "reduce"
+  | "some"
+  | "every"
+  | "find"
+  | "flatMap"
+  | "sortBy";
+
+const buildHofValue = (
+  kind: HofKind,
+  fn: Value,
+  array: Value,
+  captures: ReadonlyArray<{ key: string; value: Value }> | undefined,
+  initial: Value | undefined,
+  s: ParserState,
+): Value => {
+  if (kind === "map" || kind === "filter") {
+    return captures ? { kind, fn, array, captures } : { kind, fn, array };
+  }
+  if (kind === "reduce") {
+    const init = initial!;
+    return captures
+      ? { kind: "reduce", fn, initial: init, array, captures }
+      : { kind: "reduce", fn, initial: init, array };
+  }
+  if (kind === "sortBy") {
+    if (array.kind === "reference") {
+      const keys: Value = captures
+        ? { kind: "map", fn, array, captures }
+        : { kind: "map", fn, array };
+      return {
+        kind: "call",
+        op: "arraySortBy",
+        args: [
+          { key: "items", value: array },
+          { key: "keys", value: keys },
+        ],
+      };
+    }
+    const sortLambda = `__lambda_${s.lambdaCounter++}`;
+    const capList = captures ?? [];
+    const capNames = new Set(capList.map((c) => c.key));
+    const xsParam = (() => {
+      if (!capNames.has("xs")) return "xs";
+      let n = 0;
+      while (capNames.has(`xs${n}`)) n++;
+      return `xs${n}`;
+    })();
+    const xsRef: Value = { kind: "reference", name: xsParam };
+    const forwardedCaptures = capList.length > 0
+      ? capList.map((c) => ({
+        key: c.key,
+        value: { kind: "reference" as const, name: c.key },
+      }))
+      : undefined;
+    const keys: Value = forwardedCaptures
+      ? { kind: "map", fn, array: xsRef, captures: forwardedCaptures }
+      : { kind: "map", fn, array: xsRef };
+    s.lambdas.push({
+      name: sortLambda,
+      params: [
+        { name: xsParam, type: { kind: "primitive", name: "inferred" } },
+        ...capList.map((c) => ({
+          name: c.key,
+          type: { kind: "primitive" as const, name: "inferred" as const },
+        })),
+      ],
+      body: [],
+      returnValue: {
+        kind: "call",
+        op: "arraySortBy",
+        args: [
+          { key: "items", value: xsRef },
+          { key: "keys", value: keys },
+        ],
+      },
+      returnType: { kind: "primitive", name: "inferred" },
+    });
+    return {
+      kind: "user_call",
+      fn: sortLambda,
+      args: [
+        { key: xsParam, value: array },
+        ...capList.map((c) => ({ key: c.key, value: c.value })),
+      ],
+    };
+  }
+  if (kind === "flatMap") {
+    const mapped: Value = captures
+      ? { kind: "map", fn, array, captures }
+      : { kind: "map", fn, array };
+    return {
+      kind: "call",
+      op: "arrayConcat",
+      args: [{ key: "parts", value: mapped }],
+    };
+  }
+  if (kind === "every") {
+    const mapped: Value = captures
+      ? { kind: "map", fn, array, captures }
+      : { kind: "map", fn, array };
+    const andLambda = `__lambda_${s.lambdaCounter++}`;
+    s.lambdas.push({
+      name: andLambda,
+      params: [
+        { name: "acc", type: { kind: "primitive", name: "boolean" } },
+        { name: "el", type: { kind: "primitive", name: "inferred" } },
+      ],
+      body: [],
+      returnValue: {
+        kind: "ternary",
+        condition: { kind: "reference", name: "acc" },
+        then: {
+          kind: "ternary",
+          condition: { kind: "reference", name: "el" },
+          then: { kind: "boolean", value: true },
+          else: { kind: "boolean", value: false },
+        },
+        else: { kind: "boolean", value: false },
+      },
+      returnType: { kind: "primitive", name: "boolean" },
+    });
+    return {
+      kind: "reduce",
+      fn: { kind: "reference", name: andLambda },
+      initial: { kind: "boolean", value: true },
+      array: mapped,
+    };
+  }
+  const filtered: Value = captures
+    ? { kind: "filter", fn, array, captures }
+    : { kind: "filter", fn, array };
+  if (kind === "find") {
+    return {
+      kind: "index_access",
+      base: filtered,
+      index: { kind: "number", value: 0 },
+    };
+  }
+  // some
+  return {
+    kind: "binary_op",
+    op: ">",
+    left: { kind: "dot_access", base: filtered, field: "length" },
+    right: { kind: "number", value: 0 },
+  };
+};
+
+const collectFreeLocalRefs = (
+  v: Value,
+  s: ParserState,
+  out: Set<string>,
+): void => {
+  switch (v.kind) {
+    case "reference":
+      if (s.locals.has(v.name) || s.params.has(v.name) || s.capturedOuterLocals.has(v.name)) {
+        out.add(v.name);
+      }
+      break;
+    case "dot_access":
+      collectFreeLocalRefs(v.base, s, out);
+      break;
+    case "index_access":
+      collectFreeLocalRefs(v.base, s, out);
+      collectFreeLocalRefs(v.index, s, out);
+      break;
+    case "array":
+      v.elements.forEach((e) => collectFreeLocalRefs(e, s, out));
+      break;
+    case "object":
+      v.fields.forEach((f) => collectFreeLocalRefs(f.value, s, out));
+      break;
+    case "binary_op":
+      collectFreeLocalRefs(v.left, s, out);
+      collectFreeLocalRefs(v.right, s, out);
+      break;
+    case "unary_op":
+      collectFreeLocalRefs(v.operand, s, out);
+      break;
+    case "ternary":
+      collectFreeLocalRefs(v.condition, s, out);
+      collectFreeLocalRefs(v.then, s, out);
+      collectFreeLocalRefs(v.else, s, out);
+      break;
+    case "call":
+    case "user_call":
+      v.args.forEach((a) => collectFreeLocalRefs(a.value, s, out));
+      break;
+    case "dag_call":
+      collectFreeLocalRefs(v.fn, s, out);
+      v.args.forEach((a) => collectFreeLocalRefs(a.value, s, out));
+      break;
+    case "map":
+    case "filter":
+      collectFreeLocalRefs(v.fn, s, out);
+      collectFreeLocalRefs(v.array, s, out);
+      v.captures?.forEach((c) => collectFreeLocalRefs(c.value, s, out));
+      break;
+    case "reduce":
+      collectFreeLocalRefs(v.fn, s, out);
+      collectFreeLocalRefs(v.initial, s, out);
+      collectFreeLocalRefs(v.array, s, out);
+      v.captures?.forEach((c) => collectFreeLocalRefs(c.value, s, out));
+      break;
+    case "override":
+      if (
+        s.locals.has(v.target) || s.params.has(v.target) ||
+        s.capturedOuterLocals.has(v.target)
+      ) {
+        out.add(v.target);
+      }
+      break;
+    default:
+      break;
+  }
+};
+
+const makeCurriedHofLambda = (
+  kind: HofKind,
+  fn: Value,
+  captures: ReadonlyArray<{ key: string; value: Value }> | undefined,
+  initial: Value | undefined,
+  s: ParserState,
+): Value => {
+  const lambdaName = `__lambda_${s.lambdaCounter++}`;
+  const capSet = new Set<string>();
+  for (const c of captures ?? []) capSet.add(c.key);
+  if (initial) collectFreeLocalRefs(initial, s, capSet);
+  const capNames = [...capSet];
+  let xsParam = "xs";
+  let n = 0;
+  while (capSet.has(xsParam)) xsParam = `xs${n++}`;
+  const xsRef: Value = { kind: "reference", name: xsParam };
+  const forwardedCaptures = captures && captures.length > 0
+    ? captures.map((c) => ({
+      key: c.key,
+      value: { kind: "reference" as const, name: c.key },
+    }))
+    : undefined;
+  const bodyExpr = buildHofValue(kind, fn, xsRef, forwardedCaptures, initial, s);
+  s.lambdas.push({
+    name: lambdaName,
+    params: [
+      { name: xsParam, type: { kind: "primitive", name: "inferred" } },
+      ...capNames.map((name) => ({
+        name,
+        type: { kind: "primitive" as const, name: "inferred" as const },
+      })),
+    ],
+    body: [],
+    returnValue: bodyExpr,
+    returnType: { kind: "primitive", name: "inferred" },
+  });
+  if (capNames.length > 0) {
+    s.lambdaCaptures.set(lambdaName, capNames);
+    if (s.currentCaptures) {
+      for (const c of capNames) {
+        if (!s.locals.has(c) && s.capturedOuterLocals.has(c)) {
+          s.currentCaptures.add(c);
+        }
+      }
+    }
+  }
+  return { kind: "reference", name: lambdaName };
+};
+
+const maybeInvokeSyntheticLambda = (
+  lambdaRef: Value,
+  s: ParserState,
+): Value => {
+  if (peek(s).kind !== "(" || lambdaRef.kind !== "reference") return lambdaRef;
+  const lambdaDef = s.lambdas.find((f) => f.name === lambdaRef.name);
+  if (!lambdaDef) return lambdaRef;
+  advance(s); // '('
+  const argVal = parseExpr(s);
+  if (peek(s).kind === ",") advance(s);
+  expect(s, ")");
+  const capNames = s.lambdaCaptures.get(lambdaRef.name) ?? [];
+  return {
+    kind: "user_call",
+    fn: lambdaRef.name,
+    args: [
+      { key: lambdaDef.params[0].name, value: argVal },
+      ...capNames.map((k) => ({ key: k, value: { kind: "reference" as const, name: k } })),
+    ],
+  };
+};
+
+const isPipeCallableValue = (
+  v: Value,
+  wasSyntheticOrArrow: boolean,
+  s: ParserState,
+): boolean => {
+  if (wasSyntheticOrArrow) return true;
+  if (v.kind === "reference") {
+    if (/^__lambda_\d+$/.test(v.name)) return true;
+    if (s.localLambdaFns.has(v.name)) return true;
+    if (!s.locals.has(v.name) && !s.params.has(v.name)) {
+      if (
+        s.userFns.has(v.name) || s.unaryFields.has(v.name) ||
+        POINT_FREE_UNARY_COMBINATORS.has(v.name)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const isSimplePipeAcc = (v: Value): boolean =>
+  v.kind === "reference" || v.kind === "string" || v.kind === "number" ||
+  v.kind === "boolean" || v.kind === "null" || v.kind === "undefined";
+
+const countVarRefs = (v: Value, name: string): number => {
+  switch (v.kind) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "null":
+    case "undefined":
+    case "override":
+      return 0;
+    case "reference":
+      return v.name === name ? 1 : 0;
+    case "dot_access":
+      return countVarRefs(v.base, name);
+    case "index_access":
+      return countVarRefs(v.base, name) + countVarRefs(v.index, name);
+    case "array":
+      return v.elements.reduce((n, e) => n + countVarRefs(e, name), 0);
+    case "object":
+      return v.fields.reduce((n, f) => n + countVarRefs(f.value, name), 0);
+    case "call":
+    case "user_call":
+      return v.args.reduce((n, a) => n + countVarRefs(a.value, name), 0);
+    case "dag_call":
+      return countVarRefs(v.fn, name) +
+        v.args.reduce((n, a) => n + countVarRefs(a.value, name), 0);
+    case "binary_op":
+      return countVarRefs(v.left, name) + countVarRefs(v.right, name);
+    case "unary_op":
+      return countVarRefs(v.operand, name);
+    case "ternary":
+      return countVarRefs(v.condition, name) + countVarRefs(v.then, name) +
+        countVarRefs(v.else, name);
+    case "map":
+    case "filter":
+      return countVarRefs(v.fn, name) + countVarRefs(v.array, name) +
+        (v.captures?.reduce((n, c) => n + countVarRefs(c.value, name), 0) ?? 0);
+    case "reduce":
+      return countVarRefs(v.fn, name) + countVarRefs(v.initial, name) +
+        countVarRefs(v.array, name) +
+        (v.captures?.reduce((n, c) => n + countVarRefs(c.value, name), 0) ?? 0);
+  }
+};
+
+const substituteVar = (v: Value, name: string, repl: Value): Value => {
+  switch (v.kind) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "null":
+    case "undefined":
+    case "override":
+      return v;
+    case "reference":
+      return v.name === name ? repl : v;
+    case "dot_access":
+      return { ...v, base: substituteVar(v.base, name, repl) };
+    case "index_access":
+      return {
+        ...v,
+        base: substituteVar(v.base, name, repl),
+        index: substituteVar(v.index, name, repl),
+      };
+    case "array":
+      return {
+        kind: "array",
+        elements: v.elements.map((e) => substituteVar(e, name, repl)),
+      };
+    case "object":
+      return {
+        kind: "object",
+        fields: v.fields.map((f) => ({
+          key: f.key,
+          value: substituteVar(f.value, name, repl),
+        })),
+      };
+    case "call":
+      return {
+        kind: "call",
+        op: v.op,
+        args: v.args.map((a) => ({
+          key: a.key,
+          value: substituteVar(a.value, name, repl),
+        })),
+      };
+    case "user_call":
+      return {
+        kind: "user_call",
+        fn: v.fn,
+        args: v.args.map((a) => ({
+          key: a.key,
+          value: substituteVar(a.value, name, repl),
+        })),
+      };
+    case "dag_call":
+      return {
+        kind: "dag_call",
+        fn: substituteVar(v.fn, name, repl),
+        args: v.args.map((a) => ({
+          key: a.key,
+          value: substituteVar(a.value, name, repl),
+        })),
+      };
+    case "binary_op":
+      return {
+        kind: "binary_op",
+        op: v.op,
+        left: substituteVar(v.left, name, repl),
+        right: substituteVar(v.right, name, repl),
+      };
+    case "unary_op":
+      return {
+        kind: "unary_op",
+        op: v.op,
+        operand: substituteVar(v.operand, name, repl),
+      };
+    case "ternary":
+      return {
+        kind: "ternary",
+        condition: substituteVar(v.condition, name, repl),
+        then: substituteVar(v.then, name, repl),
+        else: substituteVar(v.else, name, repl),
+      };
+    case "map":
+      return {
+        kind: "map",
+        fn: substituteVar(v.fn, name, repl),
+        array: substituteVar(v.array, name, repl),
+        ...(v.captures
+          ? {
+            captures: v.captures.map((c) => ({
+              key: c.key,
+              value: substituteVar(c.value, name, repl),
+            })),
+          }
+          : {}),
+      };
+    case "filter":
+      return {
+        kind: "filter",
+        fn: substituteVar(v.fn, name, repl),
+        array: substituteVar(v.array, name, repl),
+        ...(v.captures
+          ? {
+            captures: v.captures.map((c) => ({
+              key: c.key,
+              value: substituteVar(c.value, name, repl),
+            })),
+          }
+          : {}),
+      };
+    case "reduce":
+      return {
+        kind: "reduce",
+        fn: substituteVar(v.fn, name, repl),
+        initial: substituteVar(v.initial, name, repl),
+        array: substituteVar(v.array, name, repl),
+        ...(v.captures
+          ? {
+            captures: v.captures.map((c) => ({
+              key: c.key,
+              value: substituteVar(c.value, name, repl),
+            })),
+          }
+          : {}),
+      };
+  }
+};
+
+const applyPipeStage = (
+  stage: Value,
+  acc: Value,
+  s: ParserState,
+  useForwardedCaptures: boolean,
+): Value => {
+  if (stage.kind === "reference") {
+    const lambdaIdx = s.lambdas.findIndex((f) => f.name === stage.name);
+    if (lambdaIdx >= 0) {
+      const lambdaDef = s.lambdas[lambdaIdx];
+      const capNames = s.lambdaCaptures.get(stage.name) ?? [];
+      // Beta-reduce single-expression synthetic combinator lambdas directly
+      // into the pipeline AST so pipe() has zero extra call-frame overhead.
+      if (
+        /^__lambda_\d+$/.test(stage.name) &&
+        !s.localLambdaFns.has(stage.name) &&
+        !s.locals.has(stage.name) &&
+        lambdaDef.body.length === 0 &&
+        lambdaDef.params.length === 1 + capNames.length
+      ) {
+        const paramName = lambdaDef.params[0].name;
+        if (
+          isSimplePipeAcc(acc) ||
+          countVarRefs(lambdaDef.returnValue, paramName) <= 1
+        ) {
+          s.lambdas.splice(lambdaIdx, 1);
+          s.lambdaCaptures.delete(stage.name);
+          return substituteVar(lambdaDef.returnValue, paramName, acc);
+        }
+      }
+      return {
+        kind: "user_call",
+        fn: stage.name,
+        args: [
+          { key: lambdaDef.params[0].name, value: acc },
+          ...capNames.map((k) => ({
+            key: k,
+            value: { kind: "reference" as const, name: k },
+          })),
+        ],
+      };
+    }
+    if (s.localLambdaFns.has(stage.name)) {
+      const meta = s.localLambdaFns.get(stage.name)!;
+      return {
+        kind: "dag_call",
+        fn: stage,
+        args: [{ key: meta.names[0] ?? "__arg0", value: acc }],
+      };
+    }
+    if (!s.locals.has(stage.name) && !s.params.has(stage.name)) {
+      const userMeta = s.userFns.get(stage.name);
+      if (userMeta) {
+        return {
+          kind: "user_call",
+          fn: stage.name,
+          args: [{ key: userMeta.names[0] ?? "__arg0", value: acc }],
+        };
+      }
+      const combExpr = buildUnaryCombinatorExpr(stage.name, acc);
+      if (combExpr) return combExpr;
+      const unaryField = s.unaryFields.get(stage.name);
+      if (unaryField !== undefined) {
+        return {
+          kind: "call",
+          op: stage.name,
+          args: [{ key: unaryField, value: acc }],
+        };
+      }
+    }
+    if (useForwardedCaptures || s.locals.has(stage.name) || s.params.has(stage.name)) {
+      return {
+        kind: "dag_call",
+        fn: stage,
+        args: [{ key: "__arg0", value: acc }],
+      };
+    }
+  }
+  return {
+    kind: "dag_call",
+    fn: stage,
+    args: [{ key: "__arg0", value: acc }],
+  };
+};
+
+const parsePipeExpr = (s: ParserState, pipeTok: Token): Value => {
+  expect(s, "(");
+  const rawArgs: Array<{ value: Value; callableHint: boolean }> = [];
+  const prevAllow = s.allowLambdaCapture;
+  while (peek(s).kind !== ")") {
+    if (rawArgs.length > 0) {
+      expect(s, ",");
+      if (peek(s).kind === ")") break;
+    }
+    const startTok = peek(s);
+    const arrowHint = isArrowFunctionStart(s);
+    const curriedHofHint =
+      (startTok.kind === "map" || startTok.kind === "filter" ||
+        startTok.kind === "reduce" ||
+        (isIdentLike(startTok.kind) &&
+          (startTok.value === "pipe" || startTok.value === "some" ||
+            startTok.value === "every" || startTok.value === "find" ||
+            startTok.value === "flatMap" || startTok.value === "sortBy" ||
+            POINT_FREE_CALL_COMBINATORS.has(startTok.value) ||
+            startTok.value === "split" || startTok.value === "join" ||
+            startTok.value === "slice")));
+    // Enable lambda capture for pipeline stages (and for arg0 if it's a stage)
+    s.allowLambdaCapture = rawArgs.length > 0 || arrowHint || curriedHofHint
+      ? true
+      : prevAllow;
+    const val = parseExpr(s);
+    s.allowLambdaCapture = prevAllow;
+    const callableHint = arrowHint ||
+      (curriedHofHint && val.kind === "reference" && /^__lambda_\d+$/.test(val.name));
+    rawArgs.push({ value: val, callableHint });
+  }
+  expect(s, ")");
+  if (rawArgs.length === 0) {
+    throw new Error(
+      `pipe() requires at least one argument at ${pipeTok.line}:${pipeTok.col}`,
+    );
+  }
+  const first = rawArgs[0];
+  const isPointFree = isPipeCallableValue(first.value, first.callableHint, s);
+  if (!isPointFree) {
+    // Value-first pipeline: pipe(value, f1, f2, ...)
+    let acc = first.value;
+    for (let i = 1; i < rawArgs.length; i++) {
+      acc = applyPipeStage(rawArgs[i].value, acc, s, false);
+    }
+    return acc;
+  }
+  // Point-free reverse composition: pipe(f1, f2, ...) -> (input) => fN(...f2(f1(input)))
+  if (rawArgs.length === 1 && first.value.kind === "reference" && /^__lambda_\d+$/.test(first.value.name)) {
+    return maybeInvokeSyntheticLambda(first.value, s);
+  }
+  const pipeName = `__lambda_${s.lambdaCounter++}`;
+  const capSet = new Set<string>();
+  for (const st of rawArgs) {
+    if (st.value.kind === "reference") {
+      const caps = s.lambdaCaptures.get(st.value.name);
+      if (caps) for (const c of caps) capSet.add(c);
+      if (s.localLambdaFns.has(st.value.name) || s.locals.has(st.value.name) || s.params.has(st.value.name)) {
+        capSet.add(st.value.name);
+      }
+    } else {
+      collectFreeLocalRefs(st.value, s, capSet);
+    }
+  }
+  const capNames = [...capSet];
+  let inputParam = "input";
+  let n = 0;
+  while (capSet.has(inputParam)) inputParam = `input${n++}`;
+  let acc: Value = { kind: "reference", name: inputParam };
+  for (const st of rawArgs) {
+    acc = applyPipeStage(st.value, acc, s, true);
+  }
+  s.lambdas.push({
+    name: pipeName,
+    params: [
+      { name: inputParam, type: { kind: "primitive", name: "inferred" } },
+      ...capNames.map((name) => ({
+        name,
+        type: { kind: "primitive" as const, name: "inferred" as const },
+      })),
+    ],
+    body: [],
+    returnValue: acc,
+    returnType: { kind: "primitive", name: "inferred" },
+  });
+  if (capNames.length > 0) {
+    s.lambdaCaptures.set(pipeName, capNames);
+    if (s.currentCaptures) {
+      for (const c of capNames) {
+        if (!s.locals.has(c) && s.capturedOuterLocals.has(c)) {
+          s.currentCaptures.add(c);
+        }
+      }
+    }
+  }
+  return maybeInvokeSyntheticLambda({ kind: "reference", name: pipeName }, s);
 };
 
 type TagAttrEntry =
@@ -1908,15 +2979,25 @@ const parsePrimary = (s: ParserState): Value => {
     advance(s);
     expect(s, "(");
     const { fn, captures } = parseHofFnExpr(s);
-    expect(s, ",");
-    const array = parseExpr(s);
-    if (peek(s).kind === ",") advance(s);
+    if (peek(s).kind === ",") {
+      advance(s);
+      if (peek(s).kind === ")") {
+        advance(s);
+        return maybeInvokeSyntheticLambda(
+          makeCurriedHofLambda(tok.kind, fn, captures, undefined, s),
+          s,
+        );
+      }
+      const array = parseExpr(s);
+      if (peek(s).kind === ",") advance(s);
+      expect(s, ")");
+      return buildHofValue(tok.kind, fn, array, captures, undefined, s);
+    }
     expect(s, ")");
-    return captures ? { kind: tok.kind, fn, array, captures } : {
-      kind: tok.kind,
-      fn,
-      array,
-    };
+    return maybeInvokeSyntheticLambda(
+      makeCurriedHofLambda(tok.kind, fn, captures, undefined, s),
+      s,
+    );
   }
   if (tok.kind === "reduce") {
     advance(s);
@@ -1924,13 +3005,25 @@ const parsePrimary = (s: ParserState): Value => {
     const { fn, captures } = parseHofFnExpr(s);
     expect(s, ",");
     const initial = parseExpr(s);
-    expect(s, ",");
-    const array = parseExpr(s);
-    if (peek(s).kind === ",") advance(s);
+    if (peek(s).kind === ",") {
+      advance(s);
+      if (peek(s).kind === ")") {
+        advance(s);
+        return maybeInvokeSyntheticLambda(
+          makeCurriedHofLambda("reduce", fn, captures, initial, s),
+          s,
+        );
+      }
+      const array = parseExpr(s);
+      if (peek(s).kind === ",") advance(s);
+      expect(s, ")");
+      return buildHofValue("reduce", fn, array, captures, initial, s);
+    }
     expect(s, ")");
-    return captures
-      ? { kind: "reduce", fn, initial, array, captures }
-      : { kind: "reduce", fn, initial, array };
+    return maybeInvokeSyntheticLambda(
+      makeCurriedHofLambda("reduce", fn, captures, initial, s),
+      s,
+    );
   }
   if (isIdentLike(tok.kind)) {
     advance(s);
@@ -1942,7 +3035,38 @@ const parsePrimary = (s: ParserState): Value => {
     }
     // Function call: either a user-declared function or a builtin op.
     if (peek(s).kind === "(") {
-      // Higher-order array sugar: some/every/find/flatMap/sortBy(fn, array)
+      // Native pipe(...) reverse composition / value-first pipeline
+      if (
+        tok.value === "pipe" &&
+        !s.userFns.has("pipe") &&
+        !s.locals.has("pipe") &&
+        !s.params.has("pipe")
+      ) {
+        return parsePipeExpr(s, tok);
+      }
+      // Point-free combinator calls: ternary(...), replaceAll(...), regexReplace(...), prop(...), etc.
+      if (
+        POINT_FREE_CALL_COMBINATORS.has(tok.value) &&
+        !s.userFns.has(tok.value) &&
+        !s.locals.has(tok.value) &&
+        !s.params.has(tok.value)
+      ) {
+        return parsePointFreeCombinatorCall(tok.value, tok, s);
+      }
+      // Direct call to unary combinators: isString(x), head(xs), tail(xs), toLowerCase(s), etc.
+      if (
+        POINT_FREE_UNARY_COMBINATORS.has(tok.value) &&
+        !s.userFns.has(tok.value) &&
+        !s.locals.has(tok.value) &&
+        !s.params.has(tok.value)
+      ) {
+        advance(s); // '('
+        const argVal = parseExpr(s);
+        if (peek(s).kind === ",") advance(s);
+        expect(s, ")");
+        return buildUnaryCombinatorExpr(tok.value, argVal)!;
+      }
+      // Higher-order array sugar: some/every/find/flatMap/sortBy(fn[, array])
       if (
         (tok.value === "some" || tok.value === "every" ||
           tok.value === "find" || tok.value === "flatMap" ||
@@ -1950,133 +3074,28 @@ const parsePrimary = (s: ParserState): Value => {
         !s.userFns.has(tok.value) &&
         !s.locals.has(tok.value)
       ) {
+        const hofKind = tok.value;
         advance(s); // consume '('
         const { fn, captures } = parseHofFnExpr(s);
-        expect(s, ",");
-        const array = parseExpr(s);
-        if (peek(s).kind === ",") advance(s);
-        expect(s, ")");
-        if (tok.value === "sortBy") {
-          if (array.kind === "reference") {
-            const keys: Value = captures
-              ? { kind: "map", fn, array, captures }
-              : { kind: "map", fn, array };
-            return {
-              kind: "call",
-              op: "arraySortBy",
-              args: [
-                { key: "items", value: array },
-                { key: "keys", value: keys },
-              ],
-            };
+        if (peek(s).kind === ",") {
+          advance(s);
+          if (peek(s).kind === ")") {
+            advance(s);
+            return maybeInvokeSyntheticLambda(
+              makeCurriedHofLambda(hofKind, fn, captures, undefined, s),
+              s,
+            );
           }
-          const sortLambda = `__lambda_${s.lambdaCounter++}`;
-          const capList = captures ?? [];
-          const capNames = new Set(capList.map((c) => c.key));
-          const xsParam = (() => {
-            if (!capNames.has("xs")) return "xs";
-            let n = 0;
-            while (capNames.has(`xs${n}`)) n++;
-            return `xs${n}`;
-          })();
-          const xsRef: Value = { kind: "reference", name: xsParam };
-          const forwardedCaptures = capList.length > 0
-            ? capList.map((c) => ({
-              key: c.key,
-              value: { kind: "reference" as const, name: c.key },
-            }))
-            : undefined;
-          const keys: Value = forwardedCaptures
-            ? { kind: "map", fn, array: xsRef, captures: forwardedCaptures }
-            : { kind: "map", fn, array: xsRef };
-          s.lambdas.push({
-            name: sortLambda,
-            params: [
-              { name: xsParam, type: { kind: "primitive", name: "inferred" } },
-              ...capList.map((c) => ({
-                name: c.key,
-                type: { kind: "primitive" as const, name: "inferred" as const },
-              })),
-            ],
-            body: [],
-            returnValue: {
-              kind: "call",
-              op: "arraySortBy",
-              args: [
-                { key: "items", value: xsRef },
-                { key: "keys", value: keys },
-              ],
-            },
-            returnType: { kind: "primitive", name: "inferred" },
-          });
-          return {
-            kind: "user_call",
-            fn: sortLambda,
-            args: [
-              { key: xsParam, value: array },
-              ...capList.map((c) => ({ key: c.key, value: c.value })),
-            ],
-          };
+          const array = parseExpr(s);
+          if (peek(s).kind === ",") advance(s);
+          expect(s, ")");
+          return buildHofValue(hofKind, fn, array, captures, undefined, s);
         }
-        if (tok.value === "flatMap") {
-          const mapped: Value = captures
-            ? { kind: "map", fn, array, captures }
-            : { kind: "map", fn, array };
-          return {
-            kind: "call",
-            op: "arrayConcat",
-            args: [{ key: "parts", value: mapped }],
-          };
-        }
-        if (tok.value === "every") {
-          const mapped: Value = captures
-            ? { kind: "map", fn, array, captures }
-            : { kind: "map", fn, array };
-          const andLambda = `__lambda_${s.lambdaCounter++}`;
-          s.lambdas.push({
-            name: andLambda,
-            params: [
-              { name: "acc", type: { kind: "primitive", name: "boolean" } },
-              { name: "el", type: { kind: "primitive", name: "inferred" } },
-            ],
-            body: [],
-            returnValue: {
-              kind: "ternary",
-              condition: { kind: "reference", name: "acc" },
-              then: {
-                kind: "ternary",
-                condition: { kind: "reference", name: "el" },
-                then: { kind: "boolean", value: true },
-                else: { kind: "boolean", value: false },
-              },
-              else: { kind: "boolean", value: false },
-            },
-            returnType: { kind: "primitive", name: "boolean" },
-          });
-          return {
-            kind: "reduce",
-            fn: { kind: "reference", name: andLambda },
-            initial: { kind: "boolean", value: true },
-            array: mapped,
-          };
-        }
-        const filtered: Value = captures
-          ? { kind: "filter", fn, array, captures }
-          : { kind: "filter", fn, array };
-        if (tok.value === "find") {
-          return {
-            kind: "index_access",
-            base: filtered,
-            index: { kind: "number", value: 0 },
-          };
-        }
-        // some
-        return {
-          kind: "binary_op",
-          op: ">",
-          left: { kind: "dot_access", base: filtered, field: "length" },
-          right: { kind: "number", value: 0 },
-        };
+        expect(s, ")");
+        return maybeInvokeSyntheticLambda(
+          makeCurriedHofLambda(hofKind, fn, captures, undefined, s),
+          s,
+        );
       }
       // override(target, { key: replName, ... }) — special form, parsed
       // before generic call dispatch so the second arg's `{...}` is treated
@@ -2258,6 +3277,55 @@ const parsePrimary = (s: ParserState): Value => {
         : undefined;
       if (posFieldNames) {
         const posArgs = parseCallArgsList(s);
+        // Curried 1-arg forms for split(delim), join(delim), slice(start)
+        if (posArgs.length === 1) {
+          if (tok.value === "split" || tok.value === "stringSplit") {
+            return makeSyntheticUnaryLambda(
+              (x) => ({
+                kind: "dot_access",
+                base: {
+                  kind: "call",
+                  op: "stringSplit",
+                  args: [
+                    { key: "text", value: x },
+                    { key: "delimiter", value: posArgs[0] },
+                  ],
+                },
+                field: "parts",
+              }),
+              posArgs,
+              s,
+            );
+          }
+          if (tok.value === "join" || tok.value === "arrayJoin") {
+            return makeSyntheticUnaryLambda(
+              (x) => ({
+                kind: "call",
+                op: "arrayJoin",
+                args: [
+                  { key: "array", value: x },
+                  { key: "delimiter", value: posArgs[0] },
+                ],
+              }),
+              posArgs,
+              s,
+            );
+          }
+          if (tok.value === "slice" || tok.value === "stringSlice") {
+            return makeSyntheticUnaryLambda(
+              (x) => ({
+                kind: "call",
+                op: "stringSlice",
+                args: [
+                  { key: "value", value: x },
+                  { key: "start", value: posArgs[0] },
+                ],
+              }),
+              posArgs,
+              s,
+            );
+          }
+        }
         const call: Value = {
           kind: "call",
           op: tok.value,
@@ -2297,6 +3365,31 @@ const parsePrimary = (s: ParserState): Value => {
 
 // --- Statements ---
 
+const replaceTempRef = (v: Value, tmpName: string, replacement: Value): Value => {
+  switch (v.kind) {
+    case "reference":
+      return v.name === tmpName ? replacement : v;
+    case "dot_access":
+      return { ...v, base: replaceTempRef(v.base, tmpName, replacement) };
+    case "index_access":
+      return {
+        ...v,
+        base: replaceTempRef(v.base, tmpName, replacement),
+        index: replaceTempRef(v.index, tmpName, replacement),
+      };
+    case "call":
+      return {
+        ...v,
+        args: v.args.map((a) => ({
+          ...a,
+          value: replaceTempRef(a.value, tmpName, replacement),
+        })),
+      };
+    default:
+      return v;
+  }
+};
+
 const parseDestructureStatement = (s: ParserState): readonly Statement[] => {
   const tmpName = `__void_${s.lambdaCounter++}`;
   const { stmts, names } = parseDestructureBindings(
@@ -2310,14 +3403,7 @@ const parseDestructureStatement = (s: ParserState): readonly Statement[] => {
   if (value.kind === "reference") {
     return stmts.map((st) =>
       st.kind === "assignment"
-        ? {
-          ...st,
-          value: st.value.kind === "dot_access"
-            ? { ...st.value, base: value }
-            : st.value.kind === "index_access"
-            ? { ...st.value, base: value }
-            : st.value,
-        }
+        ? { ...st, value: replaceTempRef(st.value, tmpName, value) }
         : st
     );
   }
@@ -2810,6 +3896,24 @@ const parseFnDef = (s: ParserState): FnDef => {
       `Function '${name}' collides with a module constant at ${nameTok.line}:${nameTok.col}`,
     );
   }
+  // Top-level point-free function definition: `fn = pipe(...)` or `fn = map(...)` / `reduce(...)`
+  if (!usedFunctionKeyword && peek(s).kind !== "(") {
+    s.params = new Set();
+    s.locals = new Set();
+    s.localLambdaFns = new Map();
+    const expr = parseExpr(s);
+    if (expr.kind === "reference" && /^__lambda_\d+$/.test(expr.name)) {
+      const idx = s.lambdas.findIndex((fn) => fn.name === expr.name);
+      if (idx !== -1) {
+        const lambdaDef = s.lambdas[idx];
+        s.lambdas.splice(idx, 1);
+        return { ...lambdaDef, name };
+      }
+    }
+    throw new Error(
+      `Expected function parameter list '(' or point-free pipe()/HOF composition for '${name}' at ${nameTok.line}:${nameTok.col}`,
+    );
+  }
   const { params, prologue, boundNames } = parseParams(s);
   const returnType = peek(s).kind === ":" ? (advance(s), parseType(s)) : null;
   if (peek(s).kind === "=>") {
@@ -3069,6 +4173,28 @@ const collectUserFunctions = (
     ) {
       name = tokens[i].value;
       paramStartIndex = i + 4;
+    } else if (
+      isIdentLike(tokens[i].kind) &&
+      tokens[i + 1]?.kind === "=" &&
+      tokens[i + 3]?.kind === "(" &&
+      isTopLevelPointFreeFn(tokens, i + 2)
+    ) {
+      name = tokens[i].value;
+      const head = tokens[i + 2].value;
+      fns.set(name, {
+        names: [head === "pipe" ? "input" : "xs"],
+        hasDefaults: false,
+      });
+      // Advance past balanced parens
+      let j = i + 4;
+      let depth = 1;
+      while (j < tokens.length && depth > 0) {
+        if (tokens[j].kind === "(" || tokens[j].kind === "{" || tokens[j].kind === "[") depth++;
+        else if (tokens[j].kind === ")" || tokens[j].kind === "}" || tokens[j].kind === "]") depth--;
+        j++;
+      }
+      i = j;
+      continue;
     } else {
       i++;
       continue;
@@ -3104,6 +4230,50 @@ const collectUserFunctions = (
     i = j;
   }
   return fns;
+};
+
+const isTopLevelPointFreeFn = (
+  tokens: readonly Token[],
+  headIdx: number,
+): boolean => {
+  const head = tokens[headIdx];
+  if (!head) return false;
+  const isPipeOrCombinator = head.kind === "ident" &&
+    (head.value === "pipe" || POINT_FREE_CALL_COMBINATORS.has(head.value));
+  const isUnaryHof = head.kind === "map" || head.kind === "filter" ||
+    (head.kind === "ident" &&
+      (head.value === "some" || head.value === "every" ||
+        head.value === "find" || head.value === "flatMap" ||
+        head.value === "sortBy" || head.value === "split" ||
+        head.value === "join" || head.value === "slice"));
+  const isReduce = head.kind === "reduce";
+  if (!isPipeOrCombinator && !isUnaryHof && !isReduce) return false;
+  if (tokens[headIdx + 1]?.kind !== "(") return false;
+  if (isPipeOrCombinator) return true;
+  // Count top-level arguments inside (...)
+  let j = headIdx + 2;
+  let depth = 1;
+  let argCount = 0;
+  let hasContent = false;
+  while (j < tokens.length && depth > 0) {
+    const k = tokens[j].kind;
+    if (k === "(" || k === "{" || k === "[") {
+      depth++;
+      hasContent = true;
+    } else if (k === ")" || k === "}" || k === "]") {
+      depth--;
+      if (depth === 0 && hasContent) argCount++;
+    } else if (depth === 1 && k === ",") {
+      if (hasContent) argCount++;
+      hasContent = false;
+    } else {
+      hasContent = true;
+    }
+    j++;
+  }
+  if (depth !== 0) return false;
+  if (isUnaryHof) return argCount === 1;
+  return argCount === 2;
 };
 
 const isTopLevelArrowFn = (
@@ -3225,7 +4395,8 @@ const collectTopLevelConsts = (
       const name = nameTok.value;
       if (
         tokens[i + 2]?.kind === "function" ||
-        (tokens[i + 2]?.kind === "(" && isTopLevelArrowFn(tokens, i + 3))
+        (tokens[i + 2]?.kind === "(" && isTopLevelArrowFn(tokens, i + 3)) ||
+        (tokens[i + 3]?.kind === "(" && isTopLevelPointFreeFn(tokens, i + 2))
       ) {
         continue;
       }

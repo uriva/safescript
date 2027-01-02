@@ -6,6 +6,7 @@ import {
 import { tokenize } from "../src/lang/lexer.ts";
 import { parse } from "../src/lang/parser.ts";
 import { interpret } from "../src/lang/interpreter.ts";
+import { toTypescript } from "../src/lang/toTypescript.ts";
 import {
   checkSignatureAgainstPolicy,
   computeSignature,
@@ -3897,4 +3898,164 @@ Deno.test("parse & interpret - sequential partial-return guards stay O(N) withou
     ok: true,
     acc: 1,
   });
+});
+
+Deno.test("destructuring - nested object/array and rest elements in assignments and params", async () => {
+  const prog = parseSource(`
+    splitTail = (text: string) => {
+      { parts: [first, ...rest] } = stringSplit({ text, delimiter: "," })
+      return { first, rest }
+    }
+
+    nestedParam = ({ user: { name, roles: [primary, ...others] } }) => ({
+      name,
+      primary,
+      others,
+    })
+
+    emptyRest = (xs) => {
+      [_, ...tail] = xs
+      return tail
+    }
+  `);
+  const ctx: ExecutionContext = { fetch: globalThis.fetch };
+
+  assertEquals(await interpret(prog, "splitTail", { text: "a,b,c" }, ctx), {
+    first: "a",
+    rest: ["b", "c"],
+  });
+  assertEquals(
+    await interpret(prog, "nestedParam", {
+      dparam0: { user: { name: "Ada", roles: ["owner", "admin", "member"] } },
+    }, ctx),
+    { name: "Ada", primary: "owner", others: ["admin", "member"] },
+  );
+  assertEquals(await interpret(prog, "emptyRest", { xs: [] }, ctx), []);
+  assertEquals(await interpret(prog, "emptyRest", { xs: [1] }, ctx), []);
+
+  assertThrows(
+    () => parseSource(`bad = (xs) => { [...a, b] = xs\n return b }`),
+    Error,
+    "Rest element '...a' must be last",
+  );
+});
+
+Deno.test("pipe & point-free HOFs - value-first, point-free composition, captures, and static signatures", async () => {
+  const prog = parseSource(`
+    double = (x: number): number => x * 2
+    dedupe = reduce((acc, x) => acc.includes(x) ? acc : [...acc, x], [])
+
+    extractMentionEmails = pipe(
+      ternary(isString, identity, ""),
+      replaceAll("<<MS>>", " "),
+      replaceAll("<<ME>>", " "),
+      regexReplace("@([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,})", "<<MS>>$1<<ME>>"),
+      split("<<MS>>"),
+      tail,
+      map(pipe(split("<<ME>>"), head, toLowerCase)),
+      reduce((acc, x) => acc.includes(x) ? acc : [...acc, x], []),
+    )
+
+    pluckNames = pipe(
+      filter(pipe(prop("active"), equals(true))),
+      map(pipe(prop("name"), defaultTo("anon"), trim, toLowerCase)),
+    )
+
+    scaleAndSum = (xs: number[], factor: number): number =>
+      pipe(
+        xs,
+        filter((x) => x > 0),
+        map((x) => x * factor),
+        map(double),
+        reduce((acc, x) => acc + x, 0),
+      )
+
+    trimAll = map(trim)
+    directCall = (x: number): number => pipe(double, (n) => n + 1)(x)
+    fetchPipe = pipe(
+      (id: string) => httpRequest({ host: "api.example.com", path: "/u/" + id }),
+      ({ body }) => body,
+    )
+  `);
+  const ctx: ExecutionContext = { fetch: globalThis.fetch };
+
+  assertEquals(
+    await interpret(prog, "extractMentionEmails", {
+      input: "Hi @Alice@Example.com, cc <<MS>> @bob@test.io and @alice@example.com!",
+    }, ctx),
+    ["alice@example.com", "bob@test.io"],
+  );
+  assertEquals(
+    await interpret(prog, "extractMentionEmails", { input: "no mentions" }, ctx),
+    [],
+  );
+  assertEquals(
+    await interpret(prog, "extractMentionEmails", { input: null }, ctx),
+    [],
+  );
+  assertEquals(
+    await interpret(prog, "pluckNames", {
+      input: [
+        { active: true, name: "  Ada  " },
+        { active: false, name: "Skip" },
+        { active: true, name: null },
+      ],
+    }, ctx),
+    ["ada", "anon"],
+  );
+  assertEquals(
+    await interpret(prog, "dedupe", { xs: ["a", "b", "a", "c", "b"] }, ctx),
+    ["a", "b", "c"],
+  );
+  assertEquals(
+    await interpret(prog, "scaleAndSum", { xs: [-2, 1, 2, 3], factor: 10 }, ctx),
+    120,
+  );
+  assertEquals(
+    await interpret(prog, "trimAll", { xs: ["  hi ", " bye  "] }, ctx),
+    ["hi", "bye"],
+  );
+  assertEquals(await interpret(prog, "directCall", { x: 5 }, ctx), 11);
+
+  // Static signature flows through pipe() accurately
+  const sig = computeSignature(prog, "fetchPipe");
+  assertEquals([...sig.hosts], ["api.example.com"]);
+  assertEquals(sig.dataFlow.get("host:api.example.com")?.has("param:input"), true);
+  assertEquals(sig.dataFlow.get("return")?.has("host:api.example.com"), true);
+});
+
+Deno.test("pipe() beta-reduces combinator stages and transpiles regexReplace with treeShakeOps", async () => {
+  const prog = parseSource(`
+    extractMentionEmails = pipe(
+      ternary(isString, identity, ""),
+      replaceAll("<<MS>>", " "),
+      replaceAll("<<ME>>", " "),
+      regexReplace("@([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,})", "<<MS>>$1<<ME>>"),
+      split("<<MS>>"),
+      tail,
+      map(pipe(split("<<ME>>"), head, toLowerCase)),
+      reduce((acc, x) => acc.includes(x) ? acc : [...acc, x], []),
+    )
+  `);
+  // Beta-reduction collapses single-expression combinator stages: only
+  // extractMentionEmails + the map callback + the reduce callback remain.
+  assertEquals(prog.functions.length, 3);
+
+  const jsCode = toTypescript(prog, {
+    functionName: "extractMentionEmails",
+    stripTypes: true,
+    treeShakeOps: true,
+  });
+  const mod = await import(
+    `data:text/javascript;charset=utf-8,${
+      encodeURIComponent(jsCode + "\nexport { extractMentionEmails };")
+    }`
+  );
+  assertEquals(
+    await mod.extractMentionEmails(
+      { input: "Hi @Alice@Example.com and @bob@test.io and @alice@example.com!" },
+      { fetch: globalThis.fetch },
+    ),
+    ["alice@example.com", "bob@test.io"],
+  );
 });

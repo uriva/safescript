@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { op } from "../op.ts";
+import { op, syncOp } from "../op.ts";
 
 export const MAX_STRING_LENGTH = 8 * 1024 * 1024;
 export const MAX_ARRAY_LENGTH = 100_000;
@@ -87,6 +87,9 @@ type GroupFrame = {
   currentBranchFirst: string | null;
 };
 
+const validatedSafeRegexCache = new Set<string>();
+const MAX_VALIDATED_REGEX_CACHE = 512;
+
 export const validateSafeRegex = (pattern: string, text: string): void => {
   if (pattern.length > MAX_REGEX_PATTERN_LENGTH) {
     throw new Error(
@@ -98,6 +101,7 @@ export const validateSafeRegex = (pattern: string, text: string): void => {
       `Regex input text length ${text.length} exceeds maximum ${MAX_REGEX_TEXT_LENGTH}`,
     );
   }
+  if (validatedSafeRegexCache.has(pattern)) return;
 
   const stack: GroupFrame[] = [];
   const state: {
@@ -284,6 +288,10 @@ export const validateSafeRegex = (pattern: string, text: string): void => {
     recordBranchStart(`lit:${ch}`);
     state.lastAtom = { kind: "atom" };
   }
+  if (validatedSafeRegexCache.size >= MAX_VALIDATED_REGEX_CACHE) {
+    validatedSafeRegexCache.clear();
+  }
+  validatedSafeRegexCache.add(pattern);
 };
 
 const isValidJsonEscape = (seq: string) =>
@@ -336,15 +344,15 @@ const safeJsonParse = (text: string): unknown => {
   }
 };
 
-export const jsonParse = op({
+export const jsonParse = syncOp({
   input: z.object({ text: z.string() }),
   output: z.unknown(),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => safeJsonParse(text),
+  run: ({ text }) => safeJsonParse(text),
 });
 
-export const tryJsonParse = op({
+export const tryJsonParse = syncOp({
   input: z.object({ text: z.string() }),
   output: z.object({
     ok: z.boolean(),
@@ -353,7 +361,7 @@ export const tryJsonParse = op({
   }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => {
+  run: ({ text }) => {
     try {
       return { ok: true, value: safeJsonParse(text), error: "" };
     } catch (e) {
@@ -366,12 +374,12 @@ export const tryJsonParse = op({
   },
 });
 
-export const jsonStringify = op({
+export const jsonStringify = syncOp({
   input: z.object({ value: z.unknown() }),
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ value }) => {
+  run: ({ value }) => {
     const out = JSON.stringify(value);
     if (out.length > MAX_STRING_LENGTH) {
       throw new Error(
@@ -382,12 +390,12 @@ export const jsonStringify = op({
   },
 });
 
-export const stringStringify = op({
+export const stringStringify = syncOp({
   input: z.object({ value: z.unknown() }),
   output: z.object({ text: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ value }) => {
+  run: ({ value }) => {
     const text = JSON.stringify(value);
     if (text.length > MAX_STRING_LENGTH) {
       throw new Error(
@@ -398,12 +406,12 @@ export const stringStringify = op({
   },
 });
 
-export const stringConcat = op({
+export const stringConcat = syncOp({
   input: z.object({ parts: z.array(z.string()) }),
   output: z.object({ result: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ parts }) => {
+  run: ({ parts }) => {
     const state = { total: 0 };
     for (let i = 0; i < parts.length; i++) {
       if (typeof parts[i] !== "string") {
@@ -424,7 +432,7 @@ export const stringConcat = op({
   },
 });
 
-export const stringIncludes = op({
+export const stringIncludes = syncOp({
   input: z.object({
     haystack: z.unknown().optional(),
     array: z.array(z.unknown()).optional(),
@@ -439,7 +447,7 @@ export const stringIncludes = op({
   output: z.object({ result: z.boolean() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async (
+  run: (
     { haystack, array, text, value, s, needle, item, search, substring },
   ) => {
     const target = array ?? haystack ?? text ?? value ?? s ?? "";
@@ -455,7 +463,7 @@ export const stringIncludes = op({
   },
 });
 
-export const arrayIncludes = op({
+export const arrayIncludes = syncOp({
   input: z.object({
     array: z.array(z.unknown()),
     item: z.unknown(),
@@ -463,10 +471,10 @@ export const arrayIncludes = op({
   output: z.boolean(),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ array, item }) => array.includes(item),
+  run: ({ array, item }) => array.includes(item),
 });
 
-export const indexBy = op({
+export const indexBy = syncOp({
   input: z.object({
     array: z.array(z.unknown()),
     key: z.string(),
@@ -474,7 +482,7 @@ export const indexBy = op({
   output: z.record(z.unknown()),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 2, diskBytes: 0 },
-  run: async ({ array, key }) => {
+  run: ({ array, key }) => {
     if (FORBIDDEN_OBJECT_KEYS.has(key)) {
       throw new Error(`Forbidden property access: '${key}'`);
     }
@@ -506,7 +514,7 @@ export const indexBy = op({
   },
 });
 
-export const stringReplace = op({
+export const stringReplace = syncOp({
   input: z.object({
     haystack: z.string(),
     needle: z.string(),
@@ -516,7 +524,7 @@ export const stringReplace = op({
   output: z.object({ result: z.string(), count: z.number() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ haystack, needle, replacement, all }) => {
+  run: ({ haystack, needle, replacement, all }) => {
     if (needle === "") throw new Error("needle must not be empty");
     const count = haystack.split(needle).length - 1;
     const replaceAll = all ?? true;
@@ -537,20 +545,20 @@ export const stringReplace = op({
   },
 });
 
-export const stringLower = op({
+export const stringLower = syncOp({
   input: z.object({ text: z.string() }),
   output: z.object({ result: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => ({ result: text.toLowerCase() }),
+  run: ({ text }) => ({ result: text.toLowerCase() }),
 });
 
-export const urlEncode = op({
+export const urlEncode = syncOp({
   input: z.object({ text: z.string() }),
   output: z.object({ encoded: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => {
+  run: ({ text }) => {
     const encoded = encodeURIComponent(text);
     if (encoded.length > MAX_STRING_LENGTH) {
       throw new Error(
@@ -561,12 +569,12 @@ export const urlEncode = op({
   },
 });
 
-export const base64urlEncode = op({
+export const base64urlEncode = syncOp({
   input: z.object({ text: z.string() }),
   output: z.object({ encoded: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => {
+  run: ({ text }) => {
     if (text.length > MAX_STRING_LENGTH) {
       throw new Error(
         `base64urlEncode input exceeds maximum string length (${MAX_STRING_LENGTH})`,
@@ -577,12 +585,12 @@ export const base64urlEncode = op({
   },
 });
 
-export const base64urlDecode = op({
+export const base64urlDecode = syncOp({
   input: z.object({ encoded: z.string() }),
   output: z.object({ text: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ encoded }) => {
+  run: ({ encoded }) => {
     if (encoded.length > MAX_STRING_LENGTH) {
       throw new Error(
         `base64urlDecode input exceeds maximum string length (${MAX_STRING_LENGTH})`,
@@ -593,7 +601,7 @@ export const base64urlDecode = op({
   },
 });
 
-export const pick = op({
+export const pick = syncOp({
   input: z.object({ obj: z.record(z.unknown()), keys: z.array(z.string()) }),
   output: z.object({
     obj: z.record(z.unknown()),
@@ -601,7 +609,7 @@ export const pick = op({
   }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ obj, keys }) => {
+  run: ({ obj, keys }) => {
     const picked: Record<string, unknown> = {};
     for (const k of keys) {
       if (FORBIDDEN_OBJECT_KEYS.has(k)) {
@@ -615,12 +623,12 @@ export const pick = op({
   },
 });
 
-export const arrayAppend = op({
+export const arrayAppend = syncOp({
   input: z.object({ array: z.array(z.unknown()), element: z.unknown() }),
   output: z.object({ array: z.array(z.unknown()) }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ array, element }) => {
+  run: ({ array, element }) => {
     if (array.length + 1 > MAX_ARRAY_LENGTH) {
       throw new Error(
         `Array length exceeds maximum allowed (${MAX_ARRAY_LENGTH})`,
@@ -630,7 +638,7 @@ export const arrayAppend = op({
   },
 });
 
-export const merge = op({
+export const merge = syncOp({
   input: z.object({
     a: z.record(z.unknown()),
     b: z.record(z.unknown()),
@@ -638,7 +646,7 @@ export const merge = op({
   output: z.object({ result: z.record(z.unknown()) }),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ a, b }) => {
+  run: ({ a, b }) => {
     const merged: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(a)) {
       if (!FORBIDDEN_OBJECT_KEYS.has(k)) defineSafeProp(merged, k, v);
@@ -702,22 +710,22 @@ export const sha256 = op({
   },
 });
 
-export const base64Encode = op({
+export const base64Encode = syncOp({
   input: z.object({ text: z.string() }),
   output: z.object({ encoded: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => ({
+  run: ({ text }) => ({
     encoded: encodeBase64Binary(new TextEncoder().encode(text)),
   }),
 });
 
-export const base64Decode = op({
+export const base64Decode = syncOp({
   input: z.object({ encoded: z.string() }),
   output: z.object({ ok: z.boolean(), text: z.string(), error: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ encoded }) => {
+  run: ({ encoded }) => {
     try {
       const bytes = decodeBase64Binary(encoded);
       return {
@@ -735,12 +743,12 @@ export const base64Decode = op({
   },
 });
 
-export const base64DecodedSize = op({
+export const base64DecodedSize = syncOp({
   input: z.object({ encoded: z.string() }),
   output: z.object({ ok: z.boolean(), bytes: z.number(), error: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ encoded }) => {
+  run: ({ encoded }) => {
     try {
       const bytes = decodeBase64Binary(encoded);
       return { ok: true, bytes: bytes.length, error: "" };
@@ -754,12 +762,12 @@ export const base64DecodedSize = op({
   },
 });
 
-export const dateIso = op({
+export const dateIso = syncOp({
   input: z.object({ ms: z.number() }),
   output: z.object({ ok: z.boolean(), iso: z.string(), error: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 256, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ ms }) => {
+  run: ({ ms }) => {
     const date = new Date(ms);
     if (!Number.isFinite(ms) || Number.isNaN(date.getTime())) {
       return { ok: false, iso: "", error: `Invalid timestamp: ${ms}` };
@@ -768,7 +776,7 @@ export const dateIso = op({
   },
 });
 
-export const parseUrl = op({
+export const parseUrl = syncOp({
   input: z.object({ url: z.string() }),
   output: z.object({
     ok: z.boolean(),
@@ -784,7 +792,7 @@ export const parseUrl = op({
   }),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ url }) => {
+  run: ({ url }) => {
     try {
       const u = new URL(url);
       return {
@@ -816,7 +824,7 @@ export const parseUrl = op({
   },
 });
 
-export const parseNumber = op({
+export const parseNumber = syncOp({
   input: z.object({
     text: z.string(),
     radix: z.number().int().min(2).max(36).optional(),
@@ -824,7 +832,7 @@ export const parseNumber = op({
   output: z.object({ ok: z.boolean(), value: z.number() }),
   tags: ["pure"],
   resources: { memoryBytes: 128, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ text, radix }) => {
+  run: ({ text, radix }) => {
     const trimmed = text.trim();
     if (trimmed.length === 0) return { ok: false, value: 0 };
     if (radix !== undefined) {
@@ -846,75 +854,75 @@ export const parseNumber = op({
   },
 });
 
-export const mathFloor = op({
+export const mathFloor = syncOp({
   input: z.object({ value: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => Math.floor(value),
+  run: ({ value }) => Math.floor(value),
 });
 
-export const mathCeil = op({
+export const mathCeil = syncOp({
   input: z.object({ value: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => Math.ceil(value),
+  run: ({ value }) => Math.ceil(value),
 });
 
-export const mathRound = op({
+export const mathRound = syncOp({
   input: z.object({ value: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => Math.round(value),
+  run: ({ value }) => Math.round(value),
 });
 
-export const mathAbs = op({
+export const mathAbs = syncOp({
   input: z.object({ value: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => Math.abs(value),
+  run: ({ value }) => Math.abs(value),
 });
 
-export const mathMin = op({
+export const mathMin = syncOp({
   input: z.object({ a: z.number(), b: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ a, b }) => Math.min(a, b),
+  run: ({ a, b }) => Math.min(a, b),
 });
 
-export const mathMax = op({
+export const mathMax = syncOp({
   input: z.object({ a: z.number(), b: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 64, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ a, b }) => Math.max(a, b),
+  run: ({ a, b }) => Math.max(a, b),
 });
 
-export const objectEntries = op({
+export const objectEntries = syncOp({
   input: z.object({ obj: z.record(z.unknown()) }),
   output: z.array(z.tuple([z.string(), z.unknown()])),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ obj }) =>
+  run: ({ obj }) =>
     Object.entries(obj).filter(([k]) => !FORBIDDEN_OBJECT_KEYS.has(k)),
 });
 
-export const assert = op({
+export const assert = syncOp({
   input: z.object({ condition: z.boolean(), message: z.string().optional() }),
   output: z.object({ ok: z.literal(true) }),
   tags: ["pure"],
   resources: { memoryBytes: 256, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ condition, message }) => {
+  run: ({ condition, message }) => {
     if (!condition) throw new Error(message ?? "assertion failed");
     return { ok: true as const };
   },
 });
 
-export const stringRegex = op({
+export const stringRegex = syncOp({
   input: z.object({
     text: z.string(),
     pattern: z.string(),
@@ -923,7 +931,7 @@ export const stringRegex = op({
   output: z.object({ match: z.boolean(), groups: z.array(z.string()) }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, pattern, flags }) => {
+  run: ({ text, pattern, flags }) => {
     validateSafeRegex(pattern, text);
     const safeFlags = sanitizeRegexFlags(flags, false);
     const match = new RegExp(pattern, safeFlags).exec(text);
@@ -933,7 +941,7 @@ export const stringRegex = op({
   },
 });
 
-export const stringRegexReplace = op({
+export const stringRegexReplace = syncOp({
   input: z.object({
     text: z.string(),
     pattern: z.string(),
@@ -943,7 +951,7 @@ export const stringRegexReplace = op({
   output: z.object({ result: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, pattern, replacement, flags }) => {
+  run: ({ text, pattern, replacement, flags }) => {
     validateSafeRegex(pattern, text);
     const safeFlags = sanitizeRegexFlags(flags, true);
     const result = text.replace(new RegExp(pattern, safeFlags), replacement);
@@ -956,7 +964,7 @@ export const stringRegexReplace = op({
   },
 });
 
-export const stringSplit = op({
+export const stringSplit = syncOp({
   input: z.object({
     text: z.string().optional(),
     haystack: z.string().optional(),
@@ -965,7 +973,7 @@ export const stringSplit = op({
   output: z.object({ parts: z.array(z.string()) }),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, haystack, delimiter }) => {
+  run: ({ text, haystack, delimiter }) => {
     const src = text ?? haystack ?? "";
     if (delimiter === "" && src.length > MAX_ARRAY_LENGTH) {
       throw new Error(
@@ -982,7 +990,7 @@ export const stringSplit = op({
   },
 });
 
-export const stringSlice = op({
+export const stringSlice = syncOp({
   input: z.object({
     text: z.unknown().optional(),
     haystack: z.string().optional(),
@@ -994,7 +1002,7 @@ export const stringSlice = op({
   output: z.unknown(),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, haystack, array, value, start, end }) => {
+  run: ({ text, haystack, array, value, start, end }) => {
     const target = array ?? text ?? haystack ?? value ?? "";
     if (Array.isArray(target)) {
       return end !== undefined ? target.slice(start, end) : target.slice(start);
@@ -1004,7 +1012,7 @@ export const stringSlice = op({
   },
 });
 
-export const objectKeys = op({
+export const objectKeys = syncOp({
   input: z.object({
     obj: z.unknown().optional(),
     value: z.unknown().optional(),
@@ -1012,7 +1020,7 @@ export const objectKeys = op({
   output: z.array(z.string()),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ obj, value }) => {
+  run: ({ obj, value }) => {
     const target = obj ?? value;
     return target && typeof target === "object" && !Array.isArray(target)
       ? Object.keys(target as Record<string, unknown>).filter((k) =>
@@ -1022,16 +1030,16 @@ export const objectKeys = op({
   },
 });
 
-export const typeOf = op({
+export const typeOf = syncOp({
   input: z.object({ value: z.unknown() }),
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 0, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) =>
+  run: ({ value }) =>
     value === null ? "null" : Array.isArray(value) ? "array" : typeof value,
 });
 
-export const doc = op({
+export const doc = syncOp({
   input: z.object({
     target: z.unknown().optional(),
     text: z.string(),
@@ -1039,10 +1047,10 @@ export const doc = op({
   output: z.object({}),
   tags: ["pure"],
   resources: { memoryBytes: 0, runtimeMs: 0, diskBytes: 0 },
-  run: async () => ({}),
+  run: () => ({}),
 });
 
-export const buildMultipartBody = op({
+export const buildMultipartBody = syncOp({
   input: z.object({
     fields: z.record(z.string()).optional(),
     files: z.array(
@@ -1057,7 +1065,7 @@ export const buildMultipartBody = op({
   output: z.object({ body: z.string(), boundary: z.string() }),
   tags: ["pure"],
   resources: { memoryBytes: 65536, runtimeMs: 5, diskBytes: 0 },
-  run: async ({ fields, files }) => {
+  run: ({ fields, files }) => {
     const boundary = randomBoundary();
     const parts: string[] = [];
     const lenState = { total: 0 };
@@ -1093,24 +1101,24 @@ export const buildMultipartBody = op({
   },
 });
 
-export const len = op({
+export const len = syncOp({
   input: z.object({ value: z.unknown() }),
   output: z.object({ length: z.number() }),
   tags: ["pure"],
   resources: { memoryBytes: 0, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => ({
+  run: ({ value }) => ({
     length: Array.isArray(value) || typeof value === "string"
       ? value.length
       : 0,
   }),
 });
 
-export const toString = op({
+export const toString = syncOp({
   input: z.object({ value: z.unknown() }),
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 256, runtimeMs: 0, diskBytes: 0 },
-  run: async ({ value }) => {
+  run: ({ value }) => {
     if (typeof value === "string") return value;
     if (typeof value === "number" || typeof value === "boolean") {
       return String(value);
@@ -1124,39 +1132,39 @@ export const toString = op({
   },
 });
 
-export const stringUpper = op({
+export const stringUpper = syncOp({
   input: z.object({ text: z.string() }),
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => text.toUpperCase(),
+  run: ({ text }) => text.toUpperCase(),
 });
 
-export const stringTrim = op({
+export const stringTrim = syncOp({
   input: z.object({ text: z.string() }),
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 1024, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text }) => text.trim(),
+  run: ({ text }) => text.trim(),
 });
 
-export const stringStartsWith = op({
+export const stringStartsWith = syncOp({
   input: z.object({ text: z.string(), prefix: z.string() }),
   output: z.boolean(),
   tags: ["pure"],
   resources: { memoryBytes: 256, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, prefix }) => text.startsWith(prefix),
+  run: ({ text, prefix }) => text.startsWith(prefix),
 });
 
-export const stringEndsWith = op({
+export const stringEndsWith = syncOp({
   input: z.object({ text: z.string(), suffix: z.string() }),
   output: z.boolean(),
   tags: ["pure"],
   resources: { memoryBytes: 256, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ text, suffix }) => text.endsWith(suffix),
+  run: ({ text, suffix }) => text.endsWith(suffix),
 });
 
-export const arrayJoin = op({
+export const arrayJoin = syncOp({
   input: z.object({
     array: z.array(z.unknown()),
     delimiter: z.string().optional(),
@@ -1164,7 +1172,7 @@ export const arrayJoin = op({
   output: z.string(),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ array, delimiter }) => {
+  run: ({ array, delimiter }) => {
     if (array.length > MAX_ARRAY_LENGTH) {
       throw new Error(
         `arrayJoin input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
@@ -1195,12 +1203,12 @@ export const arrayJoin = op({
   },
 });
 
-export const arrayConcat = op({
+export const arrayConcat = syncOp({
   input: z.object({ parts: z.array(z.array(z.unknown())) }),
   output: z.array(z.unknown()),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
-  run: async ({ parts }) => {
+  run: ({ parts }) => {
     const out: unknown[] = [];
     for (let i = 0; i < parts.length; i++) {
       const segment = parts[i];
@@ -1222,66 +1230,58 @@ export const arrayConcat = op({
   },
 });
 
-export const objectValues = op({
+export const objectValues = syncOp({
   input: z.object({ obj: z.unknown() }),
   output: z.array(z.unknown()),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
   run: ({ obj }) => {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-      return Promise.resolve([]);
+      return [];
     }
     const rec = obj as Record<string, unknown>;
-    return Promise.resolve(
-      Object.entries(rec)
-        .filter(([k]) => !FORBIDDEN_OBJECT_KEYS.has(k))
-        .map(([, v]) => v),
-    );
+    return Object.entries(rec)
+      .filter(([k]) => !FORBIDDEN_OBJECT_KEYS.has(k))
+      .map(([, v]) => v);
   },
 });
 
-export const objectFromEntries = op({
+export const objectFromEntries = syncOp({
   input: z.object({ entries: z.array(z.unknown()) }),
   output: z.record(z.string(), z.unknown()),
   tags: ["pure"],
   resources: { memoryBytes: 4096, runtimeMs: 1, diskBytes: 0 },
   run: ({ entries }) => {
     if (entries.length > MAX_ARRAY_LENGTH) {
-      return Promise.reject(
-        new Error(
-          `objectFromEntries input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
-        ),
+      throw new Error(
+        `objectFromEntries input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
       );
     }
     const out: Record<string, unknown> = {};
     for (const pair of entries) {
       if (!Array.isArray(pair) || pair.length < 2) {
-        return Promise.reject(
-          new TypeError("objectFromEntries expects [key, value] pairs"),
-        );
+        throw new TypeError("objectFromEntries expects [key, value] pairs");
       }
       const key = String(pair[0]);
       if (FORBIDDEN_OBJECT_KEYS.has(key)) continue;
       defineSafeProp(out, key, pair[1]);
     }
-    return Promise.resolve(out);
+    return out;
   },
 });
 
-export const arrayReverse = op({
+export const arrayReverse = syncOp({
   input: z.object({ array: z.array(z.unknown()) }),
   output: z.array(z.unknown()),
   tags: ["pure"],
   resources: { memoryBytes: 2048, runtimeMs: 1, diskBytes: 0 },
   run: ({ array }) => {
     if (array.length > MAX_ARRAY_LENGTH) {
-      return Promise.reject(
-        new Error(
-          `arrayReverse input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
-        ),
+      throw new Error(
+        `arrayReverse input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
       );
     }
-    return Promise.resolve([...array].reverse());
+    return [...array].reverse();
   },
 });
 
@@ -1311,7 +1311,7 @@ const compareSortKeys = (a: unknown, b: unknown): number => {
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 };
 
-export const arraySortBy = op({
+export const arraySortBy = syncOp({
   input: z.object({
     items: z.array(z.unknown()),
     keys: z.array(z.unknown()),
@@ -1321,26 +1321,22 @@ export const arraySortBy = op({
   resources: { memoryBytes: 4096, runtimeMs: 2, diskBytes: 0 },
   run: ({ items, keys }) => {
     if (items.length > MAX_ARRAY_LENGTH) {
-      return Promise.reject(
-        new Error(
-          `arraySortBy input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
-        ),
+      throw new Error(
+        `arraySortBy input exceeds maximum array length (${MAX_ARRAY_LENGTH})`,
       );
     }
     if (items.length !== keys.length) {
-      return Promise.reject(
-        new Error(
-          `arraySortBy expects items and keys of equal length, got ${items.length} and ${keys.length}`,
-        ),
+      throw new Error(
+        `arraySortBy expects items and keys of equal length, got ${items.length} and ${keys.length}`,
       );
     }
     const indices = items.map((_, i) => i);
     indices.sort((i, j) => compareSortKeys(keys[i], keys[j]) || i - j);
-    return Promise.resolve(indices.map((i) => items[i]));
+    return indices.map((i) => items[i]);
   },
 });
 
-export const range = op({
+export const range = syncOp({
   input: z.object({
     start: z.number().optional(),
     end: z.number().optional(),
@@ -1352,27 +1348,23 @@ export const range = op({
     const from = end === undefined ? 0 : (start ?? 0);
     const to = end === undefined ? (start ?? 0) : end;
     if (!Number.isInteger(from) || !Number.isInteger(to)) {
-      return Promise.reject(
-        new RangeError(`range expects integer bounds, got (${from}, ${to})`),
-      );
+      throw new RangeError(`range expects integer bounds, got (${from}, ${to})`);
     }
     const count = to - from;
-    if (count <= 0) return Promise.resolve([]);
+    if (count <= 0) return [];
     if (count > MAX_ARRAY_LENGTH) {
-      return Promise.reject(
-        new RangeError(
-          `range length (${count}) exceeds maximum allowed (${MAX_ARRAY_LENGTH})`,
-        ),
+      throw new RangeError(
+        `range length (${count}) exceeds maximum allowed (${MAX_ARRAY_LENGTH})`,
       );
     }
-    return Promise.resolve(Array.from({ length: count }, (_, i) => from + i));
+    return Array.from({ length: count }, (_, i) => from + i);
   },
 });
 
-export const mathPow = op({
+export const mathPow = syncOp({
   input: z.object({ a: z.number(), b: z.number() }),
   output: z.number(),
   tags: ["pure"],
   resources: { memoryBytes: 128, runtimeMs: 0, diskBytes: 0 },
-  run: ({ a, b }) => Promise.resolve(Math.pow(a, b)),
+  run: ({ a, b }) => Math.pow(a, b),
 });

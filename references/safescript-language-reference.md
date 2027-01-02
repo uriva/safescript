@@ -110,14 +110,47 @@ activeSummaries = (leads: Lead[], tag: string): string[] => {
     strings, numbers, booleans, and nullish values (and throw `TypeError` on
     objects/arrays—use `jsonStringify(obj)` for JSON).
   - `+` adds numbers or concatenates strings with primitives (`"Order #" + 42`).
-- **Object & Array spread, computed keys & destructuring:**
+- **Object & Array spread, computed keys & nested/rest destructuring:**
   - Object spread & computed keys:
     `nextState = { ...state, [key]: val, count: state.count + 1 }`
   - Array spread: `nextItems = [...state.items, newItem]`
-  - Destructuring in assignments & params: `[k, v] = pair`,
-    `{ id, name: label } = user`,
+  - Destructuring in assignments & params (including nested patterns & `...rest`):
+    `[k, v] = pair`, `[first, ...rest] = items`,
+    `{ id, name: label, roles: [primary, ...others] } = user`,
+    `{ parts: [_, ...chunks] } = split(str, "@")`,
     `map(([k, v]) => [k, v * 2], Object.entries(obj))`,
     `map(({ id, name }) => ..., users)`
+- **Pipelines (`pipe`) & point-free composition (preferred for multi-step transforms):**
+  - **Value-first:** `pipe(val, trim, toLowerCase, split(","))`
+  - **Point-free reverse composition** (valid as top-level fn definition, inside `map(...)`, or immediately called):
+    ```safescript
+    extractMentions = pipe(
+      ternary(isString, identity, ""),
+      replaceAll("<<MS>>", " "),
+      replaceAll("<<ME>>", " "),
+      regexReplace("@([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})", "<<MS>>$1<<ME>>"),
+      split("<<MS>>"),
+      tail,
+      map(pipe(split("<<ME>>"), head, toLowerCase)),
+      reduce((acc, x) => acc.includes(x) ? acc : [...acc, x], []),
+    )
+    ```
+  - **Curried point-free HOFs** (omit the final array arg): `map(fn)`,
+    `filter(fn)`, `reduce(fn, init)`, `flatMap(fn)`, `sortBy(fn)`, `some(fn)`,
+    `every(fn)`, `find(fn)`.
+  - **Point-free combinators:**
+    - Unary: `identity`, `not`, `isString`, `isNumber`, `isBoolean`, `isArray`,
+      `isObject`, `isNull`, `head`/`first`, `tail`, `last`,
+      `toLowerCase`/`lower`, `toUpperCase`/`upper`, plus any unary op (`trim`,
+      `len`, `keys`, `values`, `reverse`, `jsonStringify`, `toString`, ...).
+    - Parameterized: `ternary(cond, onTrue, onFalse)` (each slot accepts a
+      combinator/fn OR a plain value), `replace(needle, repl)`,
+      `replaceAll(needle, repl)`, `regexReplace(pattern, repl, flags?)`,
+      curried 1-arg `split(delim)`, `join(delim)`, `slice(start, end?)`,
+      `includes(sub)`, `startsWith(p)`, `endsWith(s)`, `prop(key)`, `at(idx)`,
+      `equals(v)`/`eq(v)`, `defaultTo(fallback)`.
+  - Single-expression combinator stages inside `pipe(...)` are beta-reduced at
+    parse time (zero extra call-frame overhead).
 - **UI tag expressions (desugars statically to
   `{ tag, attrs, on, children }`):**
   - Supports HTML tags (`<form onSubmit={add}>`,

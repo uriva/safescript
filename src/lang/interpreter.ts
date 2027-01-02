@@ -26,6 +26,7 @@ type CompiledProgram = {
   readonly importCount: number;
   readonly fns: FnMap;
   readonly validatedFns: Set<string>;
+  readonly validatedImportRegistries: WeakSet<ReadonlyMap<string, OpEntry>>;
   readonly buildCache: Map<string, Dag>;
   readonly noReps: Map<string, string>;
   readonly lookup: (name: string) => Dag | undefined;
@@ -57,6 +58,7 @@ const getCompiledProgram = (program: Program): CompiledProgram => {
     importCount: program.imports.length,
     fns,
     validatedFns: new Set(),
+    validatedImportRegistries: new WeakSet(),
     buildCache,
     noReps,
     lookup,
@@ -85,14 +87,20 @@ export const interpret = (
     compiled.validatedFns.add(functionName);
   }
 
-  for (const imp of program.imports) {
-    for (const name of imp.names) {
-      if (!compiled.fns.has(name) && !registry.has(name)) {
-        throw new Error(
-          `Unresolved import '${name}' from "${imp.source}" — resolve imports explicitly via resolveImports() before calling interpret()`,
-        );
+  if (
+    program.imports.length > 0 &&
+    !compiled.validatedImportRegistries.has(registry)
+  ) {
+    for (const imp of program.imports) {
+      for (const name of imp.names) {
+        if (!compiled.fns.has(name) && !registry.has(name)) {
+          throw new Error(
+            `Unresolved import '${name}' from "${imp.source}" — resolve imports explicitly via resolveImports() before calling interpret()`,
+          );
+        }
       }
     }
+    compiled.validatedImportRegistries.add(registry);
   }
 
   const entryDag = compiled.buildCache.get(`${functionName}|`) ??

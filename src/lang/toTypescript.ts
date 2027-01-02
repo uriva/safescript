@@ -327,7 +327,9 @@ const buildPreamble = (
   const needsPq = !usedOps ||
     selectedKeys.some((k) => PQ_NEEDED_OPS.has(k));
   const needsHttp = !usedOps || selectedKeys.includes("httpRequest");
-  const needsRegex = !usedOps || selectedKeys.includes("stringRegex");
+  const needsRegex = !usedOps ||
+    selectedKeys.includes("stringRegex") ||
+    selectedKeys.includes("stringRegexReplace");
 
   const lines: string[] = [
     "// safescript runtime — auto-generated, do not edit",
@@ -456,7 +458,7 @@ const emitValue = (
       } }`;
     }
     case "call": {
-      if (v.op === "stringRegex") {
+      if (v.op === "stringRegex" || v.op === "stringRegexReplace") {
         const pat = v.args.find((a) => a.key === "pattern");
         if (pat?.value.kind === "string") {
           validateSafeRegex(pat.value.value, "");

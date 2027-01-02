@@ -224,27 +224,47 @@ export const createRuntime = (config: {
     return program;
   };
 
-  const run = async <T = unknown>(
+  const defaultCtx: ExecutionContext | null =
+    !config.getFetch && !config.getHostHeaders
+      ? { fetch: globalThis.fetch }
+      : null;
+  const maxStepsOpts = config.maxSteps
+    ? { maxSteps: config.maxSteps }
+    : undefined;
+
+  const run = <T = unknown>(
     moduleSpec: string,
     fnName: string,
     args: Record<string, unknown>,
     ctx?: ExecutionContext,
   ): Promise<T> => {
-    const program = await load(moduleSpec);
-    const execCtx: ExecutionContext = ctx ?? {
+    const execCtx: ExecutionContext = ctx ?? defaultCtx ?? {
       fetch: config.getFetch ? config.getFetch() : globalThis.fetch,
       ...(config.getHostHeaders
         ? { hostHeaders: config.getHostHeaders() }
         : {}),
     };
-    return (await interpret(
-      program,
-      fnName,
-      args,
-      execCtx,
-      registry,
-      config.maxSteps ? { maxSteps: config.maxSteps } : undefined,
-    )) as T;
+    const cachedProgram = cache.get(moduleSpec);
+    if (cachedProgram) {
+      return interpret(
+        cachedProgram,
+        fnName,
+        args,
+        execCtx,
+        registry,
+        maxStepsOpts,
+      ) as Promise<T>;
+    }
+    return load(moduleSpec).then((program) =>
+      interpret(
+        program,
+        fnName,
+        args,
+        execCtx,
+        registry,
+        maxStepsOpts,
+      ) as Promise<T>
+    );
   };
 
   const signature = async (
@@ -706,7 +726,7 @@ export const createHttpHandler = <
       );
     }
 
-    await getCompiledRoutes();
+    if (!routeCache.byMethod) await getCompiledRoutes();
     const methodRoutes = routeCache.byMethod?.get(req.method) ?? [];
     for (const r of methodRoutes) {
       const params = r.match(url.pathname);
